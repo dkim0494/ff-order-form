@@ -88,15 +88,16 @@ function doPost(e) {
 
     if (!SETTINGS.ACCEPTING) return reply_({ ok: false, error: 'closed' });
 
-    // Bots: the hidden field is filled in, or the form was "filled" in seconds.
-    // Pretend it worked so they don't adapt.
-    const elapsed = Number(body.elapsedMs);
-    if (body.hp || (isFinite(elapsed) && elapsed < SETTINGS.MIN_SECONDS_TO_FILL * 1000)) {
-      return reply_({ ok: true, id: makeOrderId_(), emailed: false });
-    }
-
     const invite = checkInvite_(body.invite);
     if (!invite.ok) return reply_({ ok: false, error: 'invite' });
+
+    // Bots: the hidden field is filled in, or the form was "filled" in seconds.
+    // Pretend it worked so they don't adapt. Never for a personal invite: a
+    // password manager filling the hidden field must not lose a real request.
+    const elapsed = Number(body.elapsedMs);
+    if (!invite.row && (body.hp || (isFinite(elapsed) && elapsed < SETTINGS.MIN_SECONDS_TO_FILL * 1000))) {
+      return reply_({ ok: true, id: makeOrderId_(), emailed: false });
+    }
 
     const order = validate_(body);
 
@@ -697,7 +698,8 @@ function itemsHtml_(o) {
   return '<ol style="padding-left:20px;margin:0 0 20px">' + o.items.map(function (it) {
     const meta = [it.options.map(function (x) { return x.value; }).join(' · '), it.applecare,
       it.configuredFor && it.configuredFor !== o.country ? 'Configured for ' + it.configuredFor : '',
-      it.engraving ? 'Engraving: “' + it.engraving + '”' : '']
+      it.engraving ? 'Engraving: “' + it.engraving + '”' : '',
+      it.link, it.notes ? 'Note: ' + it.notes : '']
       .filter(String).map(esc_).join('<br>');
     return '<li style="margin-bottom:10px"><strong>' + esc_(it.product) + (it.quantity > 1 ? ' × ' + it.quantity : '') + '</strong>' +
       (meta ? '<br><span style="color:#6e6e73;font-size:14px">' + meta + '</span>' : '') + '</li>';
@@ -716,21 +718,32 @@ function sendEmails_(o, id, confirm) {
       const me = Session.getEffectiveUser().getEmail();
       if (me) {
         const url = SpreadsheetApp.getActive().getUrl();
+        // What you need to quote: replying to this email goes to the requester.
+        const facts = [
+          ['Need by', o.neededBy],
+          ['Preferred pickup', f.method === 'pickup' ? f.preferredDate : ''],
+          ['Budget', money_(o.payment.budget, o.payment.currency)],
+          ['Payment', o.payment.method],
+          ['Gift card', o.payment.giftCard ? money_(o.payment.giftCardAmount, o.payment.currency) : ''],
+          ['Trade-in', o.tradeIns.length ? o.tradeIns.length + ' device(s)' : ''],
+          ['Reach them by', o.contact.preferredContact],
+          ['Notes', o.notes ? 'They left a note. It’s in the sheet.' : ''],
+        ].filter(function (x) { return x[1]; });
         const how = f.method === 'pickup' ? 'Pickup at ' + f.store : 'Delivery in ' + o.countryName;
         MailApp.sendEmail({
           to: me,
+          replyTo: o.contact.email,
           subject: 'New request ' + id + ': ' + personName_(o.contact) + ' (' + itemsWord + ')',
           name: SETTINGS.SENDER_NAME,
           body: 'New request ' + id + ' from ' + personName_(o.contact) + '\n' + how + '\n\n' +
             o.items.map(function (it, i) { return itemText_(it, i, false, o.country); }).join('\n') +
-            (o.tradeIns.length ? '\n\nTrade-in: ' + o.tradeIns.length + ' device(s)' : '') +
-            '\n\nOpen the sheet for contact and delivery details:\n' + url,
+            '\n\n' + facts.map(function (x) { return x[0] + ': ' + x[1]; }).join('\n') +
+            '\n\nReply to this email to write to ' + personName_(o.contact) + '.\nOpen the sheet for contact and delivery details:\n' + url,
           htmlBody: emailShell_('New request ' + id,
             '<p style="margin:0 0 6px"><strong>' + esc_(personName_(o.contact)) + '</strong> · ' + esc_(how) + '</p>' +
-            (o.tradeIns.length ? '<p style="margin:0 0 6px">Trade-in: ' + o.tradeIns.length + ' device(s)</p>' : '') +
-            '<p style="margin:0 0 16px;color:#6e6e73">Payment: ' + esc_(o.payment.method) + '</p>' +
+            '<p style="margin:0 0 16px;color:#6e6e73">' + facts.map(function (x) { return esc_(x[0] + ': ' + x[1]); }).join('<br>') + '</p>' +
             itemsHtml_(o) +
-            '<p><a href="' + esc_(url) + '" style="color:#0066cc">Open the sheet</a> for contact and delivery details.</p>'),
+            '<p>Reply to this email to write to ' + esc_(personName_(o.contact)) + '. <a href="' + esc_(url) + '" style="color:#0066cc">Open the sheet</a> for contact and delivery details.</p>'),
         });
       }
     }
@@ -895,4 +908,8 @@ function sendTestRequest() {
     const sheet = SpreadsheetApp.getActive().getSheetByName(ORDERS_SHEET);
     sheet.getRange(sheet.getLastRow(), ORDER_COLUMNS.indexOf('Status') + 1).setValue('Cancelled');
   }
+  // From the Sheet menu there is no log to look at, so say how it went.
+  try {
+    SpreadsheetApp.getActive().toast(res.ok ? 'It worked. ' + res.id + ' is in Orders, marked Cancelled. Check your email too.' : 'It didn’t work: ' + (res.message || res.error), 'Test request', 10);
+  } catch (err) { /* run without the Sheet open */ }
 }

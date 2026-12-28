@@ -30,6 +30,10 @@ jobs:
           mkdir -p _site/data
           cp index.html styles.css app.js config.js .nojekyll _site/
           cp data/*.js _site/data/
+          # Browsers keep files for a few minutes. A new address per version means nobody
+          # gets the new page with the old styles or script.
+          sed -i -E "s#(href|src)=\"(styles\.css|config\.js|app\.js|data/[a-z]+\.js)\"#\1=\"\2?v=${GITHUB_SHA::8}\"#" _site/index.html
+          test "$(grep -c '?v=' _site/index.html)" -eq 5
       - uses: actions/configure-pages@v5
         with:
           enablement: true

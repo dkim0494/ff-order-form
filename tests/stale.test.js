@@ -38,7 +38,7 @@ const { make } = require('./lib/app-harness');
   const mem = item0.sel.memory;
   A.T.next(); // Products → Trade-in, records maxStep
   await A.wait(30);
-  expect(A.w.location.hash === '#trade-in', `moved on with a fresh item (${A.w.location.hash})`);
+  expect(A.w.location.hash === '#details', `moved on with a fresh item (${A.w.location.hash})`);
   await A.wait(400); // the autosave is debounced
   const draft = A.w.localStorage.getItem('ff-order-draft-v1');
   expect(draft && JSON.parse(draft).items.length === 1, 'draft saved');
@@ -50,7 +50,7 @@ const { make } = require('./lib/app-harness');
 
   // 2. The memory tier disappears from the catalog: the item is flagged, the route is held at Products, Edit repairs it.
   {
-    const B = make({ config: { defaultCountry: 'US' }, storage, hash: '#trade-in', mutate(w) {
+    const B = make({ config: { defaultCountry: 'US' }, storage, hash: '#details', mutate(w) {
       const o = studio(w).options.find(x => x.id === 'memory');
       o.choices = o.choices.filter(c => c.value !== mem);
     } });
@@ -81,7 +81,7 @@ const { make } = require('./lib/app-harness');
     expect(T.errorsFor('products').size === 0 && !$('.bag-item.stale'), 'no longer stale');
     T.next();
     await B.wait(30);
-    expect(B.w.location.hash === '#trade-in', `moves on after the fix (${B.w.location.hash})`);
+    expect(B.w.location.hash === '#details', `moves on after the fix (${B.w.location.hash})`);
     noErrors(B, 'B');
     B.w.close();
   }

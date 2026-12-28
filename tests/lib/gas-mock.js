@@ -166,7 +166,7 @@ function makeEnv(opts) {
   class FakeDate extends RealDate { constructor(...a) { if (a.length === 0) super(nowMs()); else super(...a); } static now() { return nowMs(); } }
   ctx.Date = FakeDate;
   vm.createContext(ctx);
-  let src = fs.readFileSync(CODE_PATH, 'utf8');
+  let src = opts.code || fs.readFileSync(CODE_PATH, 'utf8');
   if (opts.settings) src += '\n;Object.assign(SETTINGS, ' + JSON.stringify(opts.settings) + ');';
   src += '\n;this.__exports = { doPost, doGet, setup, onEdit, onOpen, openInvites, addInvite, adminListInvites, adminAddInvite, adminSetInviteActive, adminSetSiteUrl, inviteLink_, siteUrl_, cleanUpOldOrders, sendTestRequest, clean_, cell_, withinRateLimits_, takeConfirmationSlot_, writeOrder_, itemText_, sendEmails_, looksSensitive_, validate_, SETTINGS, ORDER_COLUMNS, ITEM_COLUMNS, INVITE_COLUMNS };';
   vm.runInContext(src, ctx, { filename: 'Code.gs' });

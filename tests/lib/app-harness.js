@@ -29,7 +29,7 @@ function make(opts = {}) {
   vc.on('jsdomError', e => logs.push(['jsdomError', String(e && (e.stack || e.message || e))]));
   const html = SRC.html.replace(/<script src="[^"]+"><\/script>/g, '');
   const dom = new JSDOM(html, {
-    url: 'http://localhost:8765/' + (opts.hash || ''),
+    url: 'http://localhost:8765/' + (opts.hash === undefined ? '#products' : opts.hash),
     runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: vc,
     beforeParse(w) {
       w.CSS = { escape: s => String(s).replace(/[^a-zA-Z0-9_-]/g, c => '\\' + c) };
