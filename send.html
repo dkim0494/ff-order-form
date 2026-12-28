@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="format-detection" content="telephone=no">
+  <title>Send an invite</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230071e3'/%3E%3Cpath d='M18 26h28l-2 24H20z' fill='none' stroke='white' stroke-width='3.5' stroke-linejoin='round'/%3E%3Cpath d='M26 26v-3a6 6 0 0 1 12 0v3' fill='none' stroke='white' stroke-width='3.5'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="send">
+    <h1 class="step-title" id="send-title">Send an invite</h1>
+    <p class="step-sub" id="send-sub">Read it over, change anything you like, then send it.</p>
+
+    <div class="send-ask" id="send-ask" hidden>
+      <label>Who is it for?
+        <input id="send-name" type="text" maxlength="80" autocomplete="off" placeholder="Lopez family">
+      </label>
+      <label>Their invite link
+        <input id="send-link" type="text" maxlength="1000" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste it from the Invites tab">
+      </label>
+    </div>
+
+    <div id="send-ready" hidden>
+      <textarea class="send-text" id="send-text" aria-label="Message to send"></textarea>
+      <p class="send-warn" id="send-warn" role="status"></p>
+      <div class="send-actions">
+        <button class="btn big" type="button" id="send-share" hidden>Send Invite</button>
+        <button class="btn big" type="button" id="send-copy">Copy Message</button>
+      </div>
+    </div>
+
+    <details class="send-faq">
+      <summary>If they have questions</summary>
+      <dl>
+        <dt>Do I pay now?</dt>
+        <dd>No. They send a request and you reply with one final price. Nothing is ordered until they say yes.</dd>
+        <dt>How do I pay?</dt>
+        <dd>They pick the way they’d like to pay in the form, and you sort it out together afterwards. Card details never go in the form.</dd>
+        <dt>Do I need an account?</dt>
+        <dd>No, only the link. What they’ve filled in is kept on their device for two weeks, so they can stop and come back.</dd>
+        <dt>Can I trade in my old one?</dt>
+        <dd>Yes. They can add it to the same request.</dd>
+      </dl>
+    </details>
+    <noscript><p>This page needs JavaScript. Turn it on and reload.</p></noscript>
+  </main>
+  <script src="send.js"></script>
+</body>
+</html>

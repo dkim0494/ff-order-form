@@ -98,7 +98,7 @@ function open(env, opts = {}) {
   $('#site-form button').click();
   await wait();
   expect($('#site').hidden && !$('#site-foot').hidden && $('#site-cur').textContent === 'https://me.github.io/ff-order-form', 'address saved and shown in the footer', $('#site-cur').textContent);
-  expect(/saved/.test($('#status').textContent) && !$('#status').classList.contains('error'), 'saved status');
+  expect(/saved/i.test($('#status').textContent) && !$('#status').classList.contains('error'), 'saved status');
   expect(env.X.siteUrl_() === 'https://me.github.io/ff-order-form', 'address stored in script properties');
 
   // Empty name: nothing sent.
@@ -116,7 +116,9 @@ function open(env, opts = {}) {
   expect(rows.length === 1 && rows[0].querySelector('.name').textContent === 'Lopez family' && rows[0].classList.contains('new'), 'invite listed and highlighted', rows.map(r => r.textContent));
   const code = rows[0].getAttribute('data-code');
   expect(/^[0-9a-f]{24}$/.test(code), '24-hex code in the row', code);
-  expect(!$('#share').hidden && $('#share-name').textContent === 'Lopez family' && $('#share-link').value === 'https://me.github.io/ff-order-form/#invite=' + code, 'share card shows the complete link', $('#share-link').value);
+  expect(!$('#share').hidden && $('#share-name').textContent === 'Lopez family' && $('#share-text').value === env.X.inviteMessage_('Lopez family', 'https://me.github.io/ff-order-form/#invite=' + code), 'share card shows the whole message', $('#share-text').value);
+  expect($('#share-text').value.startsWith('Hi Lopez family,') && $('#share-text').value.endsWith('/ff-order-form/#invite=' + code), 'message greets by name and ends with the link');
+  expect($('#share-send').getAttribute('href') === 'https://me.github.io/ff-order-form/send.html#code=' + code + '&name=Lopez%20family' && !$('#share-send').hidden, 'send page link', $('#share-send').getAttribute('href'));
   expect($('#name').value === '' && P.w.document.activeElement === $('#name'), 'name field cleared and focused');
   expect(rows[0].querySelector('.meta').textContent === 'No requests yet', 'meta: no requests yet', rows[0].querySelector('.meta').textContent);
   expect(env.sheet('Invites').getRange(2, 2).getValue() === code && env.sheet('Invites').peek(2, 3).checkbox, 'row written to the Invites tab with a checkbox');
@@ -125,10 +127,10 @@ function open(env, opts = {}) {
   // Copy from the share card and from the row.
   $('#share-copy').click();
   await wait();
-  expect(copied[copied.length - 1] === 'https://me.github.io/ff-order-form/#invite=' + code && $('#share-copy').textContent === 'Copied', 'share Copy writes the link', copied);
+  expect(copied[copied.length - 1] === $('#share-text').value && $('#share-copy').textContent === 'Copied', 'share Copy writes the message', copied);
   $$('.inv .copy')[0].click();
   await wait();
-  expect(copied.length === 2 && copied[1].endsWith('#invite=' + code) && $$('.inv .copy')[0].textContent === 'Copied', 'row Copy link writes the link');
+  expect(copied.length === 2 && copied[1].endsWith('#invite=' + code) && $$('.inv .copy')[0].textContent === 'Copied', 'row Copy message writes the message');
 
   // Switch off: the backend refuses the code at once; switch on: accepted again and the use count shows.
   const toggle = () => $$('.inv input[type=checkbox]')[0];
@@ -141,17 +143,26 @@ function open(env, opts = {}) {
   await wait();
   expect(toggle().checked === true && !$$('.inv')[0].classList.contains('off'), 'row back on');
   expect(env.post(order(code)).ok, 'switched-on invite accepted again');
+  // Someone who opened the link but hasn't ordered shows as such.
+  env.X.adminAddInvite('Opened only');
+  env.X.doGet({ parameter: { invite: env.sheet('Invites').getRange(3, 2).getValue(), seen: '1' } });
   toggle().click(); await wait(); toggle().click(); await wait();
+  expect(/^Opened .* · no requests yet$/.test($$('.inv .meta')[1].textContent), 'meta shows when the invite was opened', $$('.inv .meta')[1].textContent);
   expect(/^2 requests · last /.test($$('.inv .meta')[0].textContent), 'meta shows the use count and date', $$('.inv .meta')[0].textContent);
 
   // Change the page address from the footer; the share link follows.
   $('#site-edit').click();
   expect(!$('#site').hidden && P.w.document.activeElement === $('#site-url'), 'Change reveals the address field');
   type($('#site-url'), 'https://orders.example.com');
+  type($('#site-name'), ' Sam ');
   $('#site-form button').click();
   await wait();
+  expect($('#site-from').textContent === ' · From Sam' && env.X.adminListInvites().ownerName === 'Sam', 'first name saved', $('#site-from').textContent);
   expect($('#site').hidden && $('#site-cur').textContent === 'https://orders.example.com', 'new address saved', $('#site-cur').textContent);
-  expect($('#share-link').value === 'https://orders.example.com/#invite=' + code, 'share link follows the new address', $('#share-link').value);
+  expect($('#share-text').value.endsWith('https://orders.example.com/#invite=' + code), 'message follows the new address', $('#share-text').value);
+  type($('#share-text'), 'My own words');
+  toggle().click(); await wait(); toggle().click(); await wait();
+  expect($('#share-text').value === 'My own words', 'an edited message survives a refresh of the list');
 
   // The tab changed under the panel: the switch is refused, reverted and the list refreshed.
   env.sheet('Invites').getRange(2, 2).setValue('ffffffffffffffffffffffff');
@@ -182,7 +193,7 @@ function open(env, opts = {}) {
   await Q.wait();
   Q.$$('.inv .copy')[0].click();
   await Q.wait();
-  expect(!Q.$('#share').hidden && Q.$('#share-name').textContent === 'Uncle Ben' && Q.w.document.activeElement === Q.$('#share-link') && /Select the link/.test(Q.$('#status').textContent), 'blocked clipboard falls back to a selected link', Q.$('#status').textContent);
+  expect(!Q.$('#share').hidden && Q.$('#share-name').textContent === 'Uncle Ben' && Q.w.document.activeElement === Q.$('#share-text') && /Copy the selected message/.test(Q.$('#status').textContent), 'blocked clipboard falls back to the selected message', Q.$('#status').textContent);
   for (const l of Q.logs) problems.push('console (blocked clipboard): ' + l.join(' ').slice(0, 300));
   Q.w.close();
 

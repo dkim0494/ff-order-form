@@ -26,6 +26,9 @@ function makeEnv(opts) {
       if (r < 1 || c < 1 || r + nr - 1 > this.maxRows || c + nc - 1 > this.maxCols) throw new Error('Exception: The coordinates of the range are outside the dimensions of the sheet.');
       return new Range(this, r, c, nr, nc);
     }
+    getMaxColumns() { return this.maxCols; }
+    insertColumnsAfter(after, n) { this.maxCols += n; return this; }
+    setFrozenColumns(n) { this.frozenCols = n; }
     setFrozenRows(n) { this.frozen = n; }
     setRowHeight() { return this; }
     setColumnWidth() { return this; }
@@ -59,6 +62,8 @@ function makeEnv(opts) {
     setValue(v) { log.setValueCalls=(log.setValueCalls||0)+1; if (opts.failAfterSetValues!=null && log.setValueCalls>opts.failAfterSetValues) throw new Error('Exceeded maximum execution time'); this.each(cell => store(cell, v)); return this; }
     setNumberFormat(f) { this.each(cell => { cell.fmt = f; }); return this; }
     setNumberFormats(f) { if (f.length !== this.nr || f.some(r => r.length !== this.nc)) throw new Error('Exception: setNumberFormats dims mismatch'); this.each((cell, i, j) => { cell.fmt = f[i][j]; }); return this; }
+    getFormula() { const c = this.sheet.peek(this.r, this.c); return (c && c.formula) || ''; }
+    setFormula(f) { this.each(cell => { cell.formula = f; cell.v = '#FORMULA'; }); return this; }
     getNumberFormats() { const o=[]; for (let i=0;i<this.nr;i++){const r=[];for(let j=0;j<this.nc;j++){const c=this.sheet.peek(this.r+i,this.c+j);r.push(c&&c.fmt||'General');}o.push(r);} return o; }
     setFontWeight() { return this; } setBackground() { return this; } setVerticalAlignment() { return this; } setWrap() { return this; }
     setDataValidation(dv) { this.each(cell => { cell.dv = dv; }); return this; }
@@ -168,7 +173,7 @@ function makeEnv(opts) {
   vm.createContext(ctx);
   let src = opts.code || fs.readFileSync(CODE_PATH, 'utf8');
   if (opts.settings) src += '\n;Object.assign(SETTINGS, ' + JSON.stringify(opts.settings) + ');';
-  src += '\n;this.__exports = { doPost, doGet, setup, onEdit, onOpen, openInvites, addInvite, adminListInvites, adminAddInvite, adminSetInviteActive, adminSetSiteUrl, inviteLink_, siteUrl_, cleanUpOldOrders, sendTestRequest, clean_, cell_, withinRateLimits_, takeConfirmationSlot_, writeOrder_, itemText_, sendEmails_, looksSensitive_, validate_, SETTINGS, ORDER_COLUMNS, ITEM_COLUMNS, INVITE_COLUMNS };';
+  src += '\n;this.__exports = { doPost, doGet, setup, onEdit, onOpen, openInvites, addInvite, adminListInvites, adminAddInvite, adminSetInviteActive, adminSetSiteUrl, inviteLink_, ...(typeof adminSetOwnerName === "function" ? { adminSetOwnerName, inviteMessage_, sendPageLink_ } : {}), siteUrl_, cleanUpOldOrders, sendTestRequest, clean_, cell_, withinRateLimits_, takeConfirmationSlot_, writeOrder_, itemText_, sendEmails_, looksSensitive_, validate_, SETTINGS, ORDER_COLUMNS, ITEM_COLUMNS, INVITE_COLUMNS };';
   vm.runInContext(src, ctx, { filename: 'Code.gs' });
   const X = ctx.__exports;
   return {

@@ -47,7 +47,7 @@ const CLOSED_STATUSES = ['Completed', 'Cancelled'];
 const ORDERS_SHEET = 'Orders';
 const ITEMS_SHEET = 'Items';
 const INVITES_SHEET = 'Invites';
-const INVITE_COLUMNS = ['Name', 'Code', 'Active', 'Uses', 'Last used', 'Notes'];
+const INVITE_COLUMNS = ['Name', 'Code', 'Active', 'Uses', 'Last used', 'Notes', 'Send', 'Opened']; // grows at the end only
 
 const ORDER_COLUMNS = [
   'Order ID', 'Submitted', 'Status', 'Status updated', 'Name', 'Email', 'Phone', 'Contact via',
@@ -72,7 +72,12 @@ function doGet(e) {
   const code = e && e.parameter && e.parameter.invite;
   if (code !== undefined) {
     const inv = checkInvite_(code);
-    return reply_({ ok: !!inv.ok, name: inv.ok ? inv.name || '' : '', open: !!inv.open, accepting: SETTINGS.ACCEPTING });
+    // The page adds &seen=1 the first time the person touches it (link previews never do).
+    if (inv.ok && inv.row && e.parameter.seen) recordInviteOpened_(inv.row, code);
+    return reply_({
+      ok: !!inv.ok, name: inv.ok ? inv.name || '' : '', open: !!inv.open, accepting: SETTINGS.ACCEPTING,
+      from: inv.ok ? ownerName_() : '', // greets people with "Sam invited you"; never sent without a valid invite
+    });
   }
   return reply_({ ok: true, service: 'friends-and-family-orders', accepting: SETTINGS.ACCEPTING });
 }
@@ -329,11 +334,14 @@ function looksSensitive_(s) {
 function inviteRows_() {
   const sheet = SpreadsheetApp.getActive().getSheetByName(INVITES_SHEET);
   if (!sheet || sheet.getLastRow() < 2) return [];
-  return sheet.getRange(2, 1, sheet.getLastRow() - 1, INVITE_COLUMNS.length).getValues().map(function (r, i) {
+  const width = Math.min(INVITE_COLUMNS.length, sheet.getMaxColumns());
+  const openedAt = inviteColumn_(sheet, 'Opened') - 1;
+  return sheet.getRange(2, 1, sheet.getLastRow() - 1, width).getValues().map(function (r, i) {
     return {
       row: i + 2, name: String(r[0] || '').trim(), code: String(r[1] || '').trim(),
       active: r[2] === true || String(r[2]).trim().toUpperCase() === 'TRUE',
       uses: Number(r[3]) || 0, lastUsed: r[4], notes: String(r[5] || '').trim(),
+      opened: openedAt >= 0 ? r[openedAt] : '',
     };
   }).filter(function (x) { return x.code; });
 }
@@ -359,6 +367,31 @@ function recordInviteUse_(row) {
     sheet.getRange(row, INVITE_COLUMNS.indexOf('Last used') + 1).setValue(new Date());
   } catch (err) { console.warn('Could not record the invite use: ' + err); }
 }
+// When someone first used their link, so you know who to nudge. Written once.
+function recordInviteOpened_(row, code) {
+  let lock;
+  try {
+    const sheet = SpreadsheetApp.getActive().getSheetByName(INVITES_SHEET);
+    const col = inviteColumn_(sheet, 'Opened');
+    if (!col || sheet.getRange(row, col).getValue()) return;
+    lock = LockService.getScriptLock();
+    lock.waitLock(5000);
+    // The tab may have been sorted meanwhile: only write if the code is still on that row.
+    if (!sameCode_(sheet.getRange(row, INVITE_COLUMNS.indexOf('Code') + 1).getValue(), code)) return;
+    if (sheet.getRange(row, col).getValue()) return;
+    sheet.getRange(row, col).setNumberFormat('yyyy-mm-dd hh:mm').setValue(new Date());
+  } catch (err) {
+    console.warn('Could not record the opened invite: ' + err);
+  } finally {
+    if (lock) lock.releaseLock();
+  }
+}
+// The 1-based column with that heading, or 0. Send and Opened were added later,
+// so a tab from an older version may not have them, or may hold your own column there.
+function inviteColumn_(sheet, heading) {
+  const col = INVITE_COLUMNS.indexOf(heading) + 1;
+  return col <= sheet.getMaxColumns() && sheet.getRange(1, col).getValue() === heading ? col : 0;
+}
 function newInviteCode_() {
   // 24 hex characters (96 random bits) from two v4 UUIDs: easy to paste, impossible to guess.
   return (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '').slice(0, 24).toLowerCase();
@@ -367,12 +400,78 @@ function inviteLink_(code) {
   const base = siteUrl_();
   return (base ? base + (/\.html?$/i.test(base) ? '' : '/') : '') + '#invite=' + code;
 }
+// The page that sends an invite in one tap (send.html, next to the form). Name and
+// code travel after the #, which browsers never send to a server.
+function sendPageLink_(name, code) {
+  const base = siteUrl_().replace(/\/[^\/]*\.html?$/i, '');
+  if (!base) return '';
+  return base + '/send.html#code=' + encodeURIComponent(code) + '&name=' + encodeURIComponent(name || '').replace(/'/g, '%27');
+}
+// The ready-to-send message. send.js has the same words: change both together.
+function inviteMessage_(name, link) {
+  return (name ? 'Hi ' + name + ',' : 'Hi,') + '\n\n'
+    + 'You’re invited to my friends and family Apple order page. Pick what you’d like and I’ll come back with one final price. Nothing is ordered or paid for until you say yes.\n\n'
+    + 'It takes a few minutes and you don’t need an account. Here’s your own link:\n' + link;
+}
 // The page address is stored in script properties by the invites panel, so it
 // never needs a code edit or a new deployment.
 function siteUrl_() {
   let url = '';
   try { url = PropertiesService.getScriptProperties().getProperty('siteUrl') || ''; } catch (err) { /* no properties in some contexts */ }
   return String(url).trim().replace(/\/+$/, '');
+}
+// Your first name as people see it on the page once their invite checks out. Optional.
+function ownerName_() {
+  try { return PropertiesService.getScriptProperties().getProperty('ownerName') || ''; } catch (err) { return ''; }
+}
+
+// The Invites tab, upgraded in place if an older version made it.
+function inviteSheet_() {
+  const ss = SpreadsheetApp.getActive();
+  const old = ss.getSheetByName(INVITES_SHEET);
+  const last = INVITE_COLUMNS.length;
+  const current = old && old.getMaxColumns() >= last && old.getRange(1, last).getValue() !== '';
+  const sheet = ensureSheet_(ss, INVITES_SHEET, INVITE_COLUMNS);
+  if (!current) layoutInvites_(sheet);
+  return sheet;
+}
+// Narrow code column and a name that stays put, so Send is a short swipe away on a phone.
+function layoutInvites_(sheet) {
+  [150, 80, 60, 50, 130, 160, 100, 130].forEach(function (w, i) { sheet.setColumnWidth(i + 1, w); });
+  sheet.getRange('B2:B').setWrap(false);
+  sheet.setFrozenColumns(1);
+}
+// Puts a "Send invite" link on every invite. Rows already right are left alone.
+function refreshSendLinks_(sheet) {
+  const col = inviteColumn_(sheet, 'Send');
+  if (!col || !siteUrl_()) return;
+  inviteRows_().forEach(function (r) {
+    const cell = sheet.getRange(r.row, col);
+    const formula = '=HYPERLINK("' + sendPageLink_(r.name, r.code) + '","Send invite")';
+    if (cell.getFormula() !== formula) cell.setNumberFormat('General').setFormula(formula);
+  });
+}
+// A name typed in the tab becomes an invite: code, Active box and Send link fill
+// themselves in. Works in the Sheets phone app, which has no menus or panel.
+function completeInvites_(firstRow, count) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sheet = inviteSheet_();
+    const rows = sheet.getRange(firstRow, 1, Math.min(count, 200), 2).getValues();
+    rows.forEach(function (r, i) {
+      if (!String(r[0]).trim() || String(r[1]).trim()) return;
+      const row = firstRow + i;
+      sheet.getRange(row, 2).setNumberFormat('@').setValue(newInviteCode_());
+      const active = sheet.getRange(row, INVITE_COLUMNS.indexOf('Active') + 1);
+      active.insertCheckboxes();
+      active.setValue(true);
+      sheet.getRange(row, INVITE_COLUMNS.indexOf('Uses') + 1).setValue(0);
+    });
+    refreshSendLinks_(sheet);
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /* ======================================================= invites panel */
@@ -389,6 +488,7 @@ function onOpen() {
       .addItem('Send a test request', 'sendTestRequest')
       .addToUi();
   } catch (err) { /* no UI when run from a trigger */ }
+  try { refreshSendLinks_(inviteSheet_()); } catch (err) { /* never get in the way of opening the Sheet */ }
 }
 
 // The panel's Add, through plain dialogs. Menu items run as the person who has
@@ -407,7 +507,7 @@ function addInvite() {
     if (res.getSelectedButton() !== ui.Button.OK) return;
     const state = adminAddInvite(res.getResponseText());
     const inv = state.invites.filter(function (x) { return x.code === state.added; })[0];
-    ui.alert('Invite for ' + inv.name, 'Share this link:\n\n' + inv.link + '\n\nTo stop it working, untick Active on their row in the Invites tab.', ui.ButtonSet.OK);
+    ui.alert('Invite for ' + inv.name, 'Copy this message and send it to them:\n\n' + inv.message + '\n\n———\nOn your phone, tap Send invite on their row in the Invites tab instead. To stop it working, untick Active on that row.', ui.ButtonSet.OK);
   } catch (err) {
     ui.alert('Couldn’t add the invite', String(err && err.message || err), ui.ButtonSet.OK);
   }
@@ -431,16 +531,19 @@ function inviteView_(r) {
   return {
     row: r.row, name: r.name, code: r.code, active: !!r.active, uses: r.uses || 0,
     lastUsed: r.lastUsed instanceof Date ? r.lastUsed.toISOString() : String(r.lastUsed || ''),
+    opened: r.opened instanceof Date ? r.opened.toISOString() : String(r.opened || ''),
     notes: r.notes || '', link: inviteLink_(r.code),
+    message: inviteMessage_(r.name, inviteLink_(r.code)), send: sendPageLink_(r.name, r.code),
   };
 }
 
 // The panel's whole state in one call.
 function adminListInvites() {
-  ensureSheet_(SpreadsheetApp.getActive(), INVITES_SHEET, INVITE_COLUMNS);
+  refreshSendLinks_(inviteSheet_());
   return {
     invites: inviteRows_().map(inviteView_),
     siteUrl: siteUrl_(),
+    ownerName: ownerName_(),
     sharedCode: !!SETTINGS.INVITE_CODE,
     accepting: !!SETTINGS.ACCEPTING,
   };
@@ -452,11 +555,11 @@ function adminAddInvite(name) {
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
-    const sheet = ensureSheet_(SpreadsheetApp.getActive(), INVITES_SHEET, INVITE_COLUMNS);
+    const sheet = inviteSheet_();
     const code = newInviteCode_();
     const row = sheet.getLastRow() + 1;
     if (row > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), 100);
-    sheet.getRange(row, 1, 1, INVITE_COLUMNS.length)
+    sheet.getRange(row, 1, 1, 6)
       .setNumberFormats([['@', '@', 'General', '0', 'yyyy-mm-dd hh:mm', '@']])
       .setValues([[cell_(name), code, true, 0, '', '']]);
     // On this row only: checkbox cells count as content for getLastRow().
@@ -492,6 +595,13 @@ function adminSetSiteUrl(url) {
   }
   const props = PropertiesService.getScriptProperties();
   if (url) props.setProperty('siteUrl', url); else props.deleteProperty('siteUrl');
+  return adminListInvites();
+}
+
+function adminSetOwnerName(name) {
+  name = clean_(name, 40).replace(/\s+/g, ' ');
+  const props = PropertiesService.getScriptProperties();
+  if (name) props.setProperty('ownerName', name); else props.deleteProperty('ownerName');
   return adminListInvites();
 }
 
@@ -664,6 +774,7 @@ function statusRule_() {
 function ensureSheet_(ss, name, headers) {
   let sheet = ss.getSheetByName(name);
   if (!sheet) sheet = ss.insertSheet(name);
+  if (sheet.getMaxColumns() < headers.length) sheet.insertColumnsAfter(sheet.getMaxColumns(), headers.length - sheet.getMaxColumns());
   const first = sheet.getRange(1, 1, 1, headers.length).getValues()[0];
   if (first.join('') === '') {
     sheet.getRange(1, 1, 1, headers.length).setValues([headers])
@@ -796,10 +907,17 @@ function takeConfirmationSlot_() {
 
 /* ===================================================== sheet behaviour */
 
-// Simple trigger: stamps "Status updated" whenever you change a status.
+// Simple trigger: stamps "Status updated" whenever you change a status, and turns
+// a name typed in the Invites tab into an invite.
 function onEdit(e) {
   try {
     const sheet = e.range.getSheet();
+    if (sheet.getName() === INVITES_SHEET) {
+      const first = Math.max(e.range.getRow(), 2);
+      const count = e.range.getLastRow() - first + 1;
+      if (e.range.getColumn() <= 2 && count > 0) completeInvites_(first, count);
+      return;
+    }
     if (sheet.getName() !== ORDERS_SHEET || e.range.getRow() < 2) return;
     const statusCol = ORDER_COLUMNS.indexOf('Status') + 1;
     if (e.range.getColumn() > statusCol || e.range.getLastColumn() < statusCol) return;
@@ -847,8 +965,7 @@ function setup() {
   const ss = SpreadsheetApp.getActive();
   const orders = ensureSheet_(ss, ORDERS_SHEET, ORDER_COLUMNS);
   const items = ensureSheet_(ss, ITEMS_SHEET, ITEM_COLUMNS);
-  const invites = ensureSheet_(ss, INVITES_SHEET, INVITE_COLUMNS);
-  [160, 260, 70, 60, 140, 240].forEach(function (w, i) { invites.setColumnWidth(i + 1, w); });
+  layoutInvites_(ensureSheet_(ss, INVITES_SHEET, INVITE_COLUMNS));
   if (SETTINGS.INVITE_CODE && SETTINGS.INVITE_CODE.length < 16) {
     console.warn('Your invite code is short. Use 20+ random letters and digits; the #invite= link fills it in for people.');
   }

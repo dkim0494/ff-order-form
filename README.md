@@ -16,6 +16,8 @@ A clean, Apple-style order request page that replaces the Google Form. People pi
 | `data/catalog.js` | Products and options (Apple lineup as of October 2026) | Once a year |
 | `data/world.js` | Countries, address formats, Apple Store list | Rarely |
 | `apps-script/Code.gs` | The backend you paste into your Google Sheet | Settings at the top |
+| `send.html`, `send.js` | Your "send an invite" page, opened from the Sheet | Rarely |
+| `share.jpg` | The picture shown when an invite link is sent in a message | Rarely |
 | `apps-script/Invites.html` | The "Manage invites…" panel, pasted into the same script | No |
 | `_headers` | Optional security headers for Netlify or Cloudflare Pages | No |
 | `.github/workflows/pages.yml`, `.nojekyll` | Publishes the page on GitHub Pages on every push | No |
@@ -49,10 +51,18 @@ Open `config.js` and paste the URL into `endpoint: ''`. While it's empty, the pa
 The page address is public, so lock submissions to the people you invite. Invites live in your Sheet, one per person or household, and each one is a link. You manage them from a panel inside the Sheet; nobody else can open it, because nobody else has the Sheet.
 
 1. Open the Sheet. After `setup()` ran once you'll see a **Friends & Family** menu (reload the Sheet if it isn't there yet). Choose **Manage invites…**. A panel opens on the right.
-2. The first time, the panel asks for your page address (the one from step 5). Paste it and click **Save**. It's stored with the script, so no code edit or redeploy is needed.
-3. Type a name such as "Lopez family" and click **Add**. The panel shows the link; click **Copy** and send it to them by message. Repeat for each person or household.
+2. The first time, the panel asks for your page address (the one from step 5) and, if you like, your first name. With a name, people are greeted with "Sam invited you" once their invite checks out; it never appears in the public files. Click **Save**. Both are stored with the script, so no code edit or redeploy is needed.
+3. Type a name such as "Lopez family" and click **Add**. The panel writes a short message that explains how it works, with their link at the end. Change the words if you like, click **Copy Message** and send it. Repeat for each person or household.
 4. In `config.js`, set `inviteCodeRequired: true` and publish the page (step 5). From then on the page checks the invite before showing anything, so a wrong or revoked link is caught up front. Every request in the Orders tab shows which invite it came from.
-5. To cut someone off, flip their switch off in the panel. Flip it back on to let them back in. The panel also shows how many requests each invite has sent and when it was last used. The same data is in the **Invites** tab, where you can edit names and add notes.
+5. To cut someone off, flip their switch off in the panel. Flip it back on to let them back in. The panel also shows when each invite was first opened, how many requests it has sent and when it was last used, so you know who to nudge. ("Opened" is recorded at their first tap on the page. Opening someone's link yourself counts too.) The same data is in the **Invites** tab, where you can edit names and add notes.
+
+**From your phone:** the Google Sheets app has no menus or panels, so the **Invites** tab does the work by itself.
+
+1. Open the Sheet in the app and go to the **Invites** tab.
+2. Type a name in the next empty row of the **Name** column. The code, the **Active** box and a **Send invite** link fill themselves in after a moment.
+3. Tap **Send invite** on that row, then open the link. Your send page opens with the message ready. Tap **Send Invite** and pick Messages, WhatsApp, Mail or anything else.
+
+If you only have a link, open `send.html` at your page address by itself, and paste the name and link there. The send page also has short answers to the questions people usually ask.
 
 If the panel shows "a server error occurred while reading from storage" or a permission error, your browser didn't send your Google sign-in with the panel's requests. Safari and private windows block the cookies it needs, and a browser signed in to several Google accounts may use the wrong one. Either open the Sheet in a normal Chrome window signed in only to the owning account, or use **Friends & Family > Add an invite…**, which does the same through plain dialogs and works everywhere (it asks for the page address the first time). Revoking stays the **Active** box in the Invites tab.
 
@@ -94,7 +104,7 @@ Any other static host works too: Netlify Drop (drag the folder onto app.netlify.
 
 ### Updating the backend later
 
-After editing `Code.gs`, go to **Deploy > Manage deployments**, click the pencil icon, pick **New version**, and click **Deploy**. The URL stays the same. Changes to `Invites.html` (the panel) take effect as soon as you save; the panel isn't part of the web app.
+After editing `Code.gs`, go to **Deploy > Manage deployments**, click the pencil icon, pick **New version**, and click **Deploy**. The URL stays the same. Then reload the Sheet once, so the Invites tab gets any new columns. Changes to `Invites.html` (the panel) take effect as soon as you save; the panel isn't part of the web app.
 
 ## Day to day
 
