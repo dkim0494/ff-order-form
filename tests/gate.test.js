@@ -68,6 +68,23 @@ const GATE = { inviteCodeRequired: true, endpoint: 'https://script.example/exec'
     B.w.close();
   }
 
+  // 2b. The owner's name on the welcome, and "opened" told once, after a real tap.
+  {
+    const calls = [];
+    const base = fakeFetch(calls);
+    const named = async (url, init) => { const r = await base(url, init); const d = await r.json(); return Object.assign(r, { json: async () => Object.assign({ from: 'Sam' }, d) }); };
+    const A = make({ config: GATE, fetch: named, hash: '#invite=' + GOOD });
+    await A.wait(150);
+    expect(/^Sam invited you/.test(A.$('.welcome .step-sub').textContent) && /Sam replies/.test(A.$('.welcome .how').textContent), 'welcome says who invited them');
+    const seen = () => calls.filter(c => /seen=1/.test(c.url)).length;
+    expect(seen() === 0, 'loading the page alone does not count as opening');
+    const tap = () => A.w.document.body.dispatchEvent(new A.w.Event('pointerup', { bubbles: true }));
+    tap(); tap(); await A.wait(50); tap(); await A.wait(50);
+    expect(seen() === 1, 'a tap reports the opening once');
+    expect(A.T.buildPayload().from === undefined, 'nothing extra in the request');
+    A.w.close();
+  }
+
   // 3. A verified invite in a saved draft skips the gate; a revoked one is caught on load.
   {
     const draft = { v: 1, items: [], savedAt: Date.now(), invite: GOOD, inviteFromLink: true, inviteOk: true, inviteName: 'Lopez family', country: 'US' };

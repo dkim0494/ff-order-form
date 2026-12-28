@@ -369,6 +369,8 @@
       inviteFromLink: false,
       inviteOk: false,   // verified with the backend (or accepted in preview mode)
       inviteName: '',
+      inviteBy: '',      // the owner's first name, if they set one
+      inviteSeen: false, // the backend was told this person has opened their invite
       flow: 3,
       maxStep: 0,
     };
@@ -419,7 +421,7 @@
     UI.unfinished.clear();
     S = blankState();
     if (old.invite && (old.inviteFromLink || old.inviteOk)) {
-      S.invite = old.invite; S.inviteFromLink = old.inviteFromLink; S.inviteOk = old.inviteOk; S.inviteName = old.inviteName;
+      S.invite = old.invite; S.inviteFromLink = old.inviteFromLink; S.inviteOk = old.inviteOk; S.inviteName = old.inviteName; S.inviteBy = old.inviteBy; S.inviteSeen = old.inviteSeen;
       save();
     }
   }
@@ -2542,12 +2544,13 @@
       lineup(),
       h('div', { class: 'welcome-text' },
         h('h1', { class: 'step-title', tabindex: '-1', text: name ? `Hello, ${name}.` : 'Hello there.' }),
-        h('p', { class: 'step-sub', text: 'Your friends and family order starts here.' }),
+        h('p', { class: 'step-sub', text: S.inviteBy ? `${S.inviteBy} invited you to a friends and family order.` : 'Your friends and family order starts here.' }),
         h('ol', { class: 'how' },
           h('li', null, h('strong', { text: 'Choose' }), 'Pick anything and set it up your way.'),
-          h('li', null, h('strong', { text: 'Get your price' }), 'You’ll hear back with one final price.'),
+          h('li', null, h('strong', { text: 'Get your price' }), S.inviteBy ? `${S.inviteBy} replies with one final price.` : 'You’ll hear back with one final price.'),
           h('li', null, h('strong', { text: 'Say yes' }), 'Only then is anything ordered.')),
-        h('button', { class: 'btn big', type: 'button', text: 'Start Choosing', onclick: () => { window.location.hash = STEPS[0].id; } })));
+        h('button', { class: 'btn big', type: 'button', text: 'Start Choosing', onclick: () => { window.location.hash = STEPS[0].id; } }),
+        h('p', { class: 'welcome-note', text: 'It takes a few minutes. No account, no card details, and you can stop and come back on this device.' })));
   }
 
   async function verifyInvite(code) {
@@ -2568,12 +2571,23 @@
       const res = await fetch(url, { redirect: 'follow', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', signal: ctrl ? ctrl.signal : undefined });
       const data = await res.json();
       if (data && data.ok && data.accepting === false) showPaused();
-      return data && data.ok ? { ok: true, name: data.name || '' } : { ok: false, error: 'invalid' };
+      return data && data.ok ? { ok: true, name: data.name || '', from: data.from || '' } : { ok: false, error: 'invalid' };
     } catch (e) {
       return { ok: false, error: 'network' };
     } finally {
       clearTimeout(timer);
     }
+  }
+  // Tells the owner's Sheet, once, that this person has opened their invite. Waits for
+  // a real tap or key press: messaging apps load links on their own to draw a preview.
+  async function markSeen() {
+    if (!S.inviteOk || S.inviteSeen || !S.invite || !CFG.endpoint) return;
+    S.inviteSeen = true;
+    const code = S.invite;
+    try {
+      await fetch(CFG.endpoint + (CFG.endpoint.includes('?') ? '&' : '?') + 'seen=1&invite=' + encodeURIComponent(code), { redirect: 'follow', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', keepalive: true });
+      save();
+    } catch (e) { S.inviteSeen = false; }
   }
   let inviteCheck = null;
   function renderGate() {
@@ -2595,7 +2609,7 @@
       // Another link was opened while this one was being checked: check that one instead.
       if (!step.isConnected && inviteFrom(S.invite) !== code) { CUR = -2; onRoute(); return; }
       if (r.ok) {
-        S.invite = code; S.inviteOk = true; S.inviteName = r.name || ''; S.inviteNeeded = false;
+        S.invite = code; S.inviteOk = true; S.inviteName = r.name || ''; S.inviteBy = r.from || ''; S.inviteNeeded = false;
         save();
         CUR = -2;
         morph(onRoute, 'fwd');
@@ -2618,7 +2632,7 @@
     }
     btn.addEventListener('click', () => attempt(false));
     field.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); attempt(false); } });
-    const head = stepHead('Invitation only', 'You’ll need an invite.', `${CFG.title} takes order requests from friends and family. Open the link you were sent, or enter your invite code.`);
+    const head = stepHead('Invitation only', 'You’ll need an invite.', `${CFG.title} takes order requests from friends and family. Open the link you were sent, or enter your invite code. No invite yet? Ask the person who told you about this page.`);
     const card = h('div', { class: 'card gate-card' }, field, h('div', { class: 'btn-row' }, btn), status);
     // Coming from a link there's nothing to type, so don't ask for a code while it's checked.
     const auto = !!(S.inviteFromLink && S.invite && !UI.gateTried);
@@ -2693,7 +2707,7 @@
     if (SUBMITTING && raw !== STEPS[STEPS.length - 1].id) { history.replaceState(null, '', '#' + STEPS[STEPS.length - 1].id); return; }
     if (raw.startsWith('invite=')) {
       const code = raw.slice(7).trim();
-      if (code !== S.invite) { S.inviteOk = false; S.inviteName = ''; }
+      if (code !== S.invite) { S.inviteOk = false; S.inviteName = ''; S.inviteBy = ''; S.inviteSeen = false; }
       S.invite = code;
       S.inviteFromLink = !!code;
       UI.gateTried = false;
@@ -2831,6 +2845,7 @@
       const from = CUR === -1 ? 9 : CUR;
       morph(onRoute, raw === 'done' ? 'sent' : rank >= from ? 'fwd' : 'back');
     });
+    ['pointerup', 'keydown'].forEach(type => document.addEventListener(type, markSeen));
     if (!window.location.hash) history.replaceState(null, '', '#welcome');
     onRoute();
     booted = true;

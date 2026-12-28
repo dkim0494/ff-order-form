@@ -442,6 +442,54 @@ section('invites panel');
   envD.log.promptAnswers.push({ button: 'OK', text: '   ' });
   envD.X.addInvite();
   ok(envD.log.alerts.length === 3 && /Couldn’t add/.test(envD.log.alerts[2][0]) && envD.X.adminListInvites().invites.length === 2, 'empty name shows the error in a dialog');
+  // Typing a name in the tab (all the phone app can do) makes a complete invite.
+  const envP = makeEnv(); envP.X.setup(); envP.X.adminSetSiteUrl('https://me.github.io/ff-order-form');
+  const tab = envP.sheet('Invites');
+  const edit = (r, c, nr = 1, nc = 1) => envP.X.onEdit({ range: tab.getRange(r, c, nr, nc) });
+  tab.getRange(2, 1).setValue('Maria "Mimi" O\'Neil'); edit(2, 1);
+  const typed = envP.X.adminListInvites().invites[0];
+  ok(/^[0-9a-f]{24}$/.test(typed.code) && typed.active && tab.peek(2, 3).checkbox && typed.uses === 0, 'typed name gets a code and a ticked Active box', typed);
+  ok(tab.peek(2, 7).formula === '=HYPERLINK("' + typed.send + '","Send invite")' && /send\.html#code=[0-9a-f]{24}&name=Maria%20%22Mimi%22%20O%27Neil$/.test(typed.send), 'typed name gets a Send link that is safe inside the formula', tab.peek(2, 7).formula);
+  ok(envP.post(payload({ invite: typed.code })).ok, 'typed invite accepted by doPost');
+  tab.getRange(2, 1).setValue('Maria'); edit(2, 1);
+  ok(envP.X.adminListInvites().invites[0].code === typed.code && /name=Maria"/.test(tab.peek(2, 7).formula), 'renaming keeps the code and updates the link', tab.peek(2, 7).formula);
+  tab.getRange(3, 1, 3, 1).setValues([['Ann'], [''], ['Bo']]); edit(3, 1, 3, 1);
+  const many = envP.X.adminListInvites().invites;
+  ok(many.length === 3 && new Set(many.map(i => i.code)).size === 3 && tab.getRange(4, 2).getValue() === '', 'several pasted names each get a code; blank rows stay blank', many);
+  const before = JSON.stringify(many);
+  edit(1, 1); edit(2, 6);
+  ok(JSON.stringify(envP.X.adminListInvites().invites) === before && tab.getRange(1, 2).getValue() === 'Code', 'editing the heading or a note changes nothing');
+  // Opened: written once, only for a real opening of an active personal invite.
+  const get = p => JSON.parse(envP.X.doGet({ parameter: p }).getContent());
+  ok(get({ invite: typed.code }).ok && tab.getRange(2, 8).getValue() === '', 'checking an invite does not count as opening it');
+  ok(get({ invite: typed.code, seen: '1' }).ok && +tab.getRange(2, 8).getValue() > 0, 'opening is dated');
+  const stamp = +tab.getRange(2, 8).getValue();
+  envP.setNow(Date.now() + 864e5); get({ invite: typed.code, seen: '1' }); envP.setNow(null);
+  ok(+tab.getRange(2, 8).getValue() === stamp, 'only the first opening is kept');
+  ok(get({ invite: 'nope', seen: '1' }).ok === false && tab.getRange(3, 8).getValue() === '', 'a wrong code records nothing');
+  ok(!hasDate(envP.X.adminListInvites()), 'opened date is JSON-safe');
+  // The owner's first name goes out only with a valid invite.
+  ok(get({ invite: typed.code }).from === '', 'no name set: empty');
+  envP.X.adminSetOwnerName('  Sam ');
+  ok(get({ invite: typed.code }).from === 'Sam' && get({ invite: 'nope' }).from === '' && !('from' in get({})), 'first name only with a valid invite');
+  // A tab made by the previous version is upgraded by opening the Sheet, keeping what's there.
+  const envU = makeEnv(); envU.X.setup(); envU.X.adminSetSiteUrl('https://me.github.io/ff-order-form');
+  const oldTab = envU.sheet('Invites');
+  oldTab.getRange(1, 7, 1, 2).setValues([['', '']]);
+  oldTab.getRange(2, 1, 1, 6).setValues([['Old friend', 'oldoldoldoldoldoldoldold', true, 3, '', 'note']]);
+  ok(envU.post(payload({ invite: 'oldoldoldoldoldoldoldold' })).ok, 'orders work before the tab is upgraded');
+  envU.X.onOpen();
+  ok(oldTab.getRange(1, 7, 1, 2).getValues()[0].join() === 'Send,Opened' && /code=oldold/.test(oldTab.peek(2, 7).formula) && oldTab.getRange(2, 6).getValue() === 'note', 'opening the Sheet adds the columns and links');
+  // Someone's own column in G or H is left alone.
+  const envO = makeEnv(); envO.X.setup(); envO.X.adminSetSiteUrl('https://me.github.io/ff-order-form');
+  const own = envO.sheet('Invites');
+  own.getRange(1, 7, 1, 2).setValues([['Birthday', 'Shirt']]); own.getRange(2, 1, 1, 8).setValues([['Al', 'alalalalalalalalalalalal', true, 0, '', '', 'May', 'M']]);
+  envO.X.onOpen(); envO.X.doGet({ parameter: { invite: 'alalalalalalalalalalalal', seen: '1' } });
+  ok(own.getRange(2, 7, 1, 2).getValues()[0].join() === 'May,M' && envO.X.adminListInvites().invites[0].opened === '', 'your own columns are not overwritten');
+  // A tab trimmed to six columns still takes orders and grows when upgraded.
+  const envT = makeEnv(); envT.X.setup(); envT.X.adminAddInvite('Tia'); const trim = envT.sheet('Invites'); trim.maxCols = 6;
+  ok(envT.post(payload({ invite: trim.getRange(2, 2).getValue() })).ok && envT.X.adminListInvites().invites.length === 1 && trim.getMaxColumns() === 8, 'a trimmed tab works and grows');
+  ok(envP.log.errors.length === 0 && envU.log.errors.length === 0 && envT.log.errors.length === 0, 'no errors in typed-invite scenarios', envP.log.errors);
   ok(env.log.errors.length === 0 && envF.log.errors.length === 0 && envD.log.errors.length === 0, 'no errors in panel scenarios', env.log.errors);
 }
 

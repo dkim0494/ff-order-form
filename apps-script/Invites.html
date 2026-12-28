@@ -29,6 +29,11 @@
   .muted { color: var(--muted); }
   [hidden] { display: none !important; }
 
+  textarea {
+    display: block; width: 100%; min-height: 264px; margin-top: 8px; padding: 10px 12px; font: inherit; color: inherit;
+    background: #fff; border: 1px solid transparent; border-radius: var(--radius); outline: none; resize: vertical;
+  }
+  textarea:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(0, 113, 227, .25); }
   input[type="text"], input[type="url"] {
     width: 100%; min-width: 0; height: 36px; padding: 0 12px; font: inherit; color: inherit;
     background: var(--fill); border: 1px solid transparent; border-radius: var(--radius); outline: none;
@@ -53,6 +58,11 @@
   .card strong { font-weight: 600; }
   .card .row { margin-top: 8px; }
   .card input { background: #fff; }
+  .card .actions { align-items: center; gap: 14px; }
+  .card a, .foot a { color: var(--blue); text-decoration: none; }
+  .card a:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 3px; }
+  .field { display: block; margin-top: 8px; font-size: 12px; color: var(--muted); }
+  .field input { margin-top: 4px; font-size: 13px; color: var(--text); }
 
   .status { margin: 10px 0 0; color: var(--muted); }
   .status:empty { display: none; }
@@ -97,7 +107,7 @@
 </head>
 <body>
   <h1>Invites</h1>
-  <p class="lead">One link per person or household. Send it by message. Switch an invite off to stop it working.</p>
+  <p class="lead">One per person or household. Add a name, then send them the message. Switch an invite off to stop it working.</p>
 
   <form id="add" class="row" autocomplete="off">
     <input id="name" type="text" maxlength="80" placeholder="Who is it for? e.g. Lopez family" aria-label="Name for the new invite" required>
@@ -105,18 +115,24 @@
   </form>
 
   <section id="share" class="card" hidden aria-live="polite">
-    <p><strong id="share-name"></strong> can open the form with this link.</p>
-    <div class="row">
-      <input id="share-link" type="text" readonly aria-label="Invite link">
-      <button id="share-copy" type="button" class="btn primary">Copy</button>
+    <p>Ready to send to <strong id="share-name"></strong></p>
+    <textarea id="share-text" aria-label="Message to send" spellcheck="true"></textarea>
+    <div class="row actions">
+      <button id="share-copy" type="button" class="btn primary">Copy Message</button>
+      <a id="share-send" target="_blank" rel="noopener noreferrer">Open send page</a>
     </div>
   </section>
 
   <section id="site" class="card" hidden>
     <p id="site-lead">Add your page address so the links are complete.</p>
-    <form id="site-form" class="row" novalidate>
-      <input id="site-url" type="url" placeholder="https://you.github.io/ff-order-form/" aria-label="Page address">
-      <button type="submit" class="btn primary">Save</button>
+    <form id="site-form" novalidate>
+      <label class="field">Page address
+        <input id="site-url" type="url" placeholder="https://you.github.io/ff-order-form/">
+      </label>
+      <label class="field">Your first name, so people see who invited them (optional)
+        <input id="site-name" type="text" maxlength="40" autocomplete="given-name">
+      </label>
+      <div class="row"><button type="submit" class="btn primary">Save</button></div>
     </form>
   </section>
 
@@ -128,15 +144,16 @@
   <p id="paused" class="notice muted" hidden>New requests are paused (ACCEPTING in Code.gs).</p>
 
   <footer class="foot">
+    <p class="muted">On your phone: type a name in the next empty row of the Invites tab, then tap Send invite on that row.</p>
     <p class="muted">Each request records which invite it came from. Names and notes can be edited in the Invites tab.</p>
-    <p class="muted" id="site-foot" hidden>Page: <span id="site-cur" class="site-cur"></span> <button id="site-edit" type="button" class="btn link">Change</button></p>
+    <p class="muted" id="site-foot" hidden>Page: <span id="site-cur" class="site-cur"></span><span id="site-from"></span> <button id="site-edit" type="button" class="btn link">Change</button></p>
   </footer>
 
 <script>
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
-  var state = { invites: [], siteUrl: '' };
+  var state = { invites: [], siteUrl: '', ownerName: '' };
   var busy = false;
 
   function h(tag, props) {
@@ -197,7 +214,7 @@
 
   function metaText(inv) {
     if (!inv.active) return 'Off' + (inv.uses ? ' · ' + inv.uses + (inv.uses === 1 ? ' request' : ' requests') : '');
-    if (!inv.uses) return 'No requests yet';
+    if (!inv.uses) return inv.opened && whenUsed(inv.opened) ? 'Opened ' + whenUsed(inv.opened) + ' · no requests yet' : 'No requests yet';
     var when = whenUsed(inv.lastUsed);
     return inv.uses + (inv.uses === 1 ? ' request' : ' requests') + (when ? ' · last ' + when : '');
   }
@@ -209,8 +226,8 @@
     state.invites.forEach(function (inv) {
       var toggle = h('input', { type: 'checkbox', checked: !!inv.active, 'aria-label': (inv.active ? 'Switch off ' : 'Switch on ') + inv.name });
       toggle.addEventListener('change', function () { onToggle(inv, toggle); });
-      var copy = h('button', { type: 'button', class: 'btn small copy', text: 'Copy link', 'aria-label': 'Copy the link for ' + inv.name });
-      copy.addEventListener('click', function () { copyLink(inv, copy); });
+      var copy = h('button', { type: 'button', class: 'btn small copy', text: 'Copy message', 'aria-label': 'Copy the message for ' + inv.name });
+      copy.addEventListener('click', function () { copyMessage(inv, copy); });
       var li = h('li', { class: 'inv' + (inv.active ? '' : ' off') + (inv.code === addedCode ? ' new' : ''), 'data-row': inv.row, 'data-code': inv.code },
         h('div', { class: 'name', text: inv.name || 'Unnamed' }),
         h('div', { class: 'meta', text: metaText(inv) }),
@@ -226,23 +243,32 @@
     $('site').hidden = has && !$('site').getAttribute('data-editing');
     $('site-foot').hidden = !has;
     $('site-cur').textContent = state.siteUrl;
+    $('site-from').textContent = state.ownerName ? ' · From ' + state.ownerName : '';
     if (has) $('site-url').value = state.siteUrl;
-    $('site-lead').textContent = has ? 'The links are built from this address.' : 'Add your page address so the links are complete.';
+    $('site-name').value = state.ownerName || '';
+    $('site-lead').textContent = has ? 'Used in every invite.' : 'Add your page address so the links are complete.';
     // The share card follows its invite: new address or name, or gone if the row went.
     var shareCode = $('share').getAttribute('data-code');
     if (shareCode) {
       var cur = state.invites.filter(function (x) { return x.code === shareCode; })[0];
-      if (cur) { $('share-name').textContent = cur.name; $('share-link').value = cur.link; }
+      if (cur) fillShare(cur);
       else { $('share').hidden = true; $('share').removeAttribute('data-code'); }
     }
   }
 
+  // Keeps your own wording: the text is only replaced when the message itself changed.
+  function fillShare(inv) {
+    $('share-name').textContent = inv.name;
+    var ta = $('share-text');
+    if (ta.getAttribute('data-from') !== inv.message) { ta.value = inv.message; ta.setAttribute('data-from', inv.message); }
+    $('share-send').hidden = !inv.send;
+    if (inv.send) $('share-send').href = inv.send; else $('share-send').removeAttribute('href');
+  }
   function showShare(inv) {
     $('share').setAttribute('data-code', inv.code);
-    $('share-name').textContent = inv.name;
-    $('share-link').value = inv.link;
+    fillShare(inv);
     $('share').hidden = false;
-    $('share-copy').textContent = 'Copy';
+    $('share-copy').textContent = 'Copy Message';
   }
 
   function legacyCopy(text) {
@@ -266,14 +292,17 @@
     btn.textContent = text;
     setTimeout(function () { btn.textContent = was; }, 1600);
   }
-  function copyLink(inv, btn) {
-    copyText(inv.link).then(function (ok) {
+  function selectText() {
+    $('share-text').focus();
+    $('share-text').select();
+    setStatus('Copy the selected message.', false);
+  }
+  function copyMessage(inv, btn) {
+    copyText(inv.message).then(function (ok) {
       if (ok) { flash(btn, 'Copied'); setStatus(''); return; }
-      // Clipboard blocked: show the link selected so it can be copied by hand.
+      // Clipboard blocked: show the message selected so it can be copied by hand.
       showShare(inv);
-      $('share-link').focus();
-      $('share-link').select();
-      setStatus('Select the link and copy it.', false);
+      selectText();
     });
   }
 
@@ -323,22 +352,25 @@
 
   $('share-copy').addEventListener('click', function () {
     var btn = $('share-copy');
-    copyText($('share-link').value).then(function (ok) {
+    copyText($('share-text').value).then(function (ok) {
       if (ok) flash(btn, 'Copied');
-      else { $('share-link').focus(); $('share-link').select(); setStatus('Select the link and copy it.', false); }
+      else selectText();
     });
   });
 
   $('site-form').addEventListener('submit', function (e) {
     e.preventDefault();
     var url = $('site-url').value.trim();
+    var name = $('site-name').value.trim();
     var btn = e.target.querySelector('button');
     btn.disabled = true;
     call('adminSetSiteUrl', url).then(function (next) {
+      return name === (next.ownerName || '') ? next : call('adminSetOwnerName', name);
+    }).then(function (next) {
       btn.disabled = false;
       $('site').removeAttribute('data-editing');
       render(next);
-      setStatus(next.siteUrl ? 'Page address saved.' : 'Page address cleared.');
+      setStatus(next.siteUrl ? 'Saved.' : 'Page address cleared.');
     }, function (err) {
       btn.disabled = false;
       setStatus(explain(err), true);
