@@ -25,7 +25,7 @@ const GATE = { inviteCodeRequired: true, endpoint: 'https://script.example/exec'
   // 1. Locked page, wrong code, then the right one.
   {
     const calls = [];
-    const A = make({ config: { inviteCodeRequired: true, endpoint: 'https://script.example/exec' }, fetch: fakeFetch(calls) });
+    const A = make({ config: GATE, fetch: fakeFetch(calls), hash: '' });
     await A.wait(20);
     const { w, T, $, $$ } = A;
     expect($('.gate'), 'gate shown when an invite is required');
@@ -41,7 +41,11 @@ const GATE = { inviteCodeRequired: true, endpoint: 'https://script.example/exec'
     type(w, $('[data-field="invite"] input'), GOOD);
     $$('.gate .btn').find(b => /Continue/.test(b.textContent)).click();
     await A.wait(30);
-    expect(!$('.gate') && $('.cats'), 'right code opens the products step');
+    expect(!$('.gate') && /Hello, Lopez family/.test($('.welcome .step-title').textContent), 'right code opens the welcome, by name');
+    expect($('#actionbar').hidden, 'no action bar on the welcome');
+    $('.welcome .btn').click();
+    await A.wait(10);
+    expect($('.cats'), 'the welcome leads to the store');
     expect(T.S.inviteOk && T.S.inviteName === 'Lopez family' && T.S.invite === GOOD, 'invite stored as verified');
     expect(!$('#progress').hidden && !$('#actionbar').hidden, 'progress and action bar back');
     expect(w.document.activeElement && w.document.activeElement.classList.contains('step-title'), 'focus moves to the step title');
@@ -55,7 +59,7 @@ const GATE = { inviteCodeRequired: true, endpoint: 'https://script.example/exec'
   {
     const A = make({ config: { inviteCodeRequired: true, endpoint: 'https://script.example/exec' }, fetch: fakeFetch([]), hash: '#invite=' + GOOD });
     await A.wait(40);
-    expect(!A.$('.gate') && A.$('.cats'), 'invite link opens the form without typing');
+    expect(!A.$('.gate') && A.$('.welcome') && A.w.location.hash === '#welcome', 'invite link opens the form without typing');
     expect(A.T.S.inviteFromLink && A.T.S.inviteOk, 'link invite verified');
     A.w.close();
     const B = make({ config: { inviteCodeRequired: true, endpoint: 'https://script.example/exec' }, fetch: fakeFetch([]), hash: '#invite=badbadbad' });
@@ -124,7 +128,7 @@ const GATE = { inviteCodeRequired: true, endpoint: 'https://script.example/exec'
     expect(/Opening your invite/.test(A.$('.step-title').textContent) && !A.$('[data-field="invite"]'), 'link shows an opening state, not the code field');
     release({ json: async () => ({ ok: true, name: 'Lopez family', accepting: false }) });
     await A.wait(30);
-    expect(A.$('.cats') && A.$('#paused'), 'opens, and says up front when requests are paused');
+    expect(A.$('.welcome') && A.$('#paused'), 'opens, and says up front when requests are paused');
     A.w.close();
   }
 

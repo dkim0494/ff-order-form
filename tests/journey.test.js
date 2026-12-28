@@ -1,11 +1,11 @@
-// Drives one complete request through the real UI in jsdom: products (configure, search,
-// bag sheet with Undo), trade-in, details, delivery, review, send (preview mode), done,
+// Drives one complete request through the real UI in jsdom: welcome, products (configure,
+// search, bag sheet with Undo, trade-in), details, review, send (preview mode), receipt,
 // and start over. Fails on dead ends, wrong routes and console errors.
 const { make, type, choose } = require('./lib/app-harness');
 
 (async () => {
   const problems = [];
-  const A = make({ config: { defaultCountry: 'US' } });
+  const A = make({ config: { defaultCountry: 'US' }, hash: '' });
   await A.wait(20);
   const { w, T, $, $$ } = A;
   const expect = (cond, msg) => { if (!cond) problems.push(msg); };
@@ -21,6 +21,11 @@ const { make, type, choose } = require('./lib/app-harness');
     if (el) type(w, el, value);
   };
   const dlg = () => $('dialog.sheet[open]');
+
+  // --- Welcome
+  expect(w.location.hash === '#welcome' && $('.welcome'), `first visit starts at the welcome ${w.location.hash}`);
+  $('.welcome .btn').click();
+  await A.wait(5);
 
   // --- Products
   expect(w.location.hash === '#products', `start route ${w.location.hash}`);
@@ -85,20 +90,23 @@ const { make, type, choose } = require('./lib/app-harness');
   $('.sheet-close', dlg()).click();
   await look('');
 
-  // --- Trade-in
+  // --- Trade-in, from the bag
+  $('#bag-button').click();
+  $('[data-act="add-trade"]', dlg()).click();
+  expect(dlg() && /Trade in/.test($('h2', dlg()).textContent), 'trade-in sheet opens from the bag');
+  $('.sheet-foot .btn', dlg()).click();
+  expect($('.field-error', dlg()) && !T.S.tradeIn.devices.length, 'an empty trade-in is refused in the sheet');
+  radio('ti.type', 'iPhone');
+  expect(/\*#06#/.test($('#f-ti-serial-hint').textContent), 'serial hint matches the device');
+  fill('ti.model', 'iPhone 13 mini');
+  fill('ti.serial', 'ABC123XYZ9');
+  radio('ti.works', 'Yes');
+  radio('ti.damage', 'No');
+  $('.sheet-foot .btn', dlg()).click();
+  expect(!dlg() && T.S.tradeIn.has === 'yes' && T.S.tradeIn.devices.length === 1, 'trade-in added');
   T.next();
   await A.wait(5);
-  expect(w.location.hash === '#trade-in', `route after products ${w.location.hash}`);
-  radio('ti.has', 'yes');
-  radio('ti.0.type', 'iPhone');
-  expect(/\*#06#/.test($('#f-ti-0-serial-hint').textContent), 'serial hint matches the device');
-  fill('ti.0.model', 'iPhone 13 mini');
-  fill('ti.0.serial', 'ABC123XYZ9');
-  radio('ti.0.works', 'Yes');
-  radio('ti.0.damage', 'No');
-  T.next();
-  await A.wait(5);
-  expect(w.location.hash === '#you', `route after trade-in ${w.location.hash} errors=${JSON.stringify([...T.ERR])}`);
+  expect(w.location.hash === '#details', `route after products ${w.location.hash} errors=${JSON.stringify([...T.ERR])}`);
 
   // --- Details
   fill('you.first', 'Ana'); fill('you.last', 'Lopez'); fill('you.email', 'ana@gmial.com');
@@ -108,23 +116,19 @@ const { make, type, choose } = require('./lib/app-harness');
   expect(T.S.you.email === 'ana@gmail.com', 'suggestion applied');
   fill('you.email', 'ana@example.com'); fill('you.phone', '4155550132');
   radio('you.contact', 'Email');
-  T.next();
-  await A.wait(5);
-  expect(w.location.hash === '#delivery', `route after details ${w.location.hash} errors=${JSON.stringify([...T.ERR])}`);
-
-  // --- Delivery
   radio('del.method', 'delivery');
   radio('del.recipient', 'me');
   fill('addr.address1', '1 Infinite Loop'); fill('addr.city', 'Cupertino'); fill('addr.state', 'CA'); fill('addr.postal', '95014');
   T.next();
   await A.wait(5);
-  expect(w.location.hash === '#review', `route after delivery ${w.location.hash} errors=${JSON.stringify([...T.ERR])}`);
+  expect(w.location.hash === '#review', `route after details ${w.location.hash} errors=${JSON.stringify([...T.ERR])}`);
 
   // --- Review + send
   radio('pay.method', 'Cash');
   $$('[data-field^="ack."] input[type=checkbox]').forEach(c => { if (!c.checked) c.click(); });
-  expect($$('#review-bag .bag-item').length === 2, 'review lists both items');
+  expect($$('#review-bag .bag-item').length === 3, 'the slip lists both items and the trade-in');
   const payload = T.buildPayload();
+  expect(payload.tradeIns && JSON.stringify(payload.tradeIns).includes('ABC123XYZ9'), 'payload trade-in');
   expect(payload.items.length === 2 && payload.items[0].quantity === 2, 'payload items');
   T.submit();
   await A.wait(20);
@@ -135,7 +139,7 @@ const { make, type, choose } = require('./lib/app-harness');
   expect(!$('#main').hasAttribute('inert'), 'inert cleared after send');
   expect($('.ref-code') && $('.ref-code').textContent === 'FF-PREVIEW', 'reference shown');
   expect(w.document.body.classList.contains('no-actionbar'), 'action bar hidden on done');
-  expect($$('.done-items .bag-item').length === 2 && /by email/.test($('.next-steps').textContent), 'done page recaps the request and how the price arrives');
+  expect($$('.slip.sent .bag-item').length === 2 && /by email/.test($('.done-head').textContent) && /1 trade-in/.test($('.slip.sent').textContent), 'receipt recaps the request and how the price arrives');
 
   // --- Start over
   $$('main .btn').find(b => /New Request/.test(b.textContent)).click();
@@ -143,6 +147,16 @@ const { make, type, choose } = require('./lib/app-harness');
   expect(w.location.hash === '#products', `route after new request ${w.location.hash}`);
   expect(T.S.items.length === 0, 'bag empty after new request');
   expect(!w.document.body.classList.contains('no-actionbar'), 'action bar back');
+
+  // --- A draft from the five-step version lands on the matching step
+  {
+    const old = { v: 1, savedAt: Date.now(), country: 'US', maxStep: 4, items: [{ id: 'x1', custom: true, name: 'Thing', qty: 1, sel: {} }], tradeIn: { has: 'no', devices: [{ id: 'd', type: '', model: '', serial: '', works: '', damage: '' }] } };
+    const B = make({ config: { defaultCountry: 'US' }, storage: { 'ff-order-draft-v1': old }, hash: '#delivery' });
+    await B.wait(20);
+    expect(B.w.location.hash === '#details' && B.$('#sec-delivery'), `old delivery link opens details ${B.w.location.hash}`);
+    expect(B.T.S.maxStep === 2 && !B.T.S.tradeIn.devices.length, 'old draft converted');
+    B.w.close();
+  }
 
   for (const l of A.logs) if (l[0] === 'error' || l[0] === 'jsdomError') problems.push(`console: ${String(l[1]).slice(0, 300)}`);
   console.log(`journey problems: ${problems.length}`);
