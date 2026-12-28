@@ -67,12 +67,31 @@ const { make, type, choose } = require('./lib/app-harness');
   $('.sheet-close', dlg()).click();
   expect(!dlg(), 'bag sheet closed');
 
+  // --- Small rescues: a sheet closed early, a search with no match, going back with a sheet open
+  const pid = T.PRODUCTS.find(p => (p.options || []).some(o => o.type === 'color') && !T.S.items.some(i => i.pid === p.id)).id;
+  T.openConfigurator(T.PRODUCT.get(pid));
+  $('.swatch input', dlg()).click();
+  $('.sheet-close', dlg()).click();
+  T.openConfigurator(T.PRODUCT.get(pid));
+  expect($('.swatch input:checked', dlg()), 'choices kept when the sheet is closed before adding');
+  w.location.hash = '#nowhere';
+  await A.wait(10);
+  expect(!dlg(), 'navigating closes an open sheet');
+  const look = q => { const s = $('input[type=search]'); s.value = q; s.dispatchEvent(new w.Event('input', { bubbles: true })); return A.wait(150); };
+  for (const q of ['computer', 'tablet', 'earphones', 'iphone18', 'smartwatch']) { await look(q); expect($$('.product').length > 1, `search finds something for "${q}"`); }
+  await look('Studio lamp');
+  $('#product-other').click();
+  expect($('input', dlg()).value === 'Studio lamp', 'the search text carries over to Something else');
+  $('.sheet-close', dlg()).click();
+  await look('');
+
   // --- Trade-in
   T.next();
   await A.wait(5);
   expect(w.location.hash === '#trade-in', `route after products ${w.location.hash}`);
   radio('ti.has', 'yes');
   radio('ti.0.type', 'iPhone');
+  expect(/\*#06#/.test($('#f-ti-0-serial-hint').textContent), 'serial hint matches the device');
   fill('ti.0.model', 'iPhone 13 mini');
   fill('ti.0.serial', 'ABC123XYZ9');
   radio('ti.0.works', 'Yes');
@@ -82,7 +101,12 @@ const { make, type, choose } = require('./lib/app-harness');
   expect(w.location.hash === '#you', `route after trade-in ${w.location.hash} errors=${JSON.stringify([...T.ERR])}`);
 
   // --- Details
-  fill('you.first', 'Ana'); fill('you.last', 'Lopez'); fill('you.email', 'ana@example.com'); fill('you.phone', '4155550132');
+  fill('you.first', 'Ana'); fill('you.last', 'Lopez'); fill('you.email', 'ana@gmial.com');
+  $('#f-you-email').dispatchEvent(new w.Event('change', { bubbles: true }));
+  expect($('.field-tip button') && $('.field-tip button').textContent === 'ana@gmail.com', 'email slip gets a suggestion');
+  $('.field-tip button').click();
+  expect(T.S.you.email === 'ana@gmail.com', 'suggestion applied');
+  fill('you.email', 'ana@example.com'); fill('you.phone', '4155550132');
   radio('you.contact', 'Email');
   T.next();
   await A.wait(5);
@@ -111,6 +135,7 @@ const { make, type, choose } = require('./lib/app-harness');
   expect(!$('#main').hasAttribute('inert'), 'inert cleared after send');
   expect($('.ref-code') && $('.ref-code').textContent === 'FF-PREVIEW', 'reference shown');
   expect(w.document.body.classList.contains('no-actionbar'), 'action bar hidden on done');
+  expect($$('.done-items .bag-item').length === 2 && /by email/.test($('.next-steps').textContent), 'done page recaps the request and how the price arrives');
 
   // --- Start over
   $$('main .btn').find(b => /New Request/.test(b.textContent)).click();

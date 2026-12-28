@@ -156,6 +156,24 @@ section('confirmation email');
   // owner notice content
   const owner = env.log.mails.find(m => m.to === 'owner@example.com');
   ok(owner && !owner.body.includes('+1 415') && !owner.body.includes('Gate'), 'owner notice no phone');
+  // everything needed to quote, and a reply that reaches the requester
+  {
+    const q = makeEnv();
+    q.post(payload({ neededBy: '2026-11-20', notes: 'Private note', contact: { firstName: 'Ana', lastName: 'B', email: 'ana@x.org', phone: '+1 415 555 0100', preferredContact: 'WhatsApp' },
+      payment: { method: 'Venmo', giftCard: true, giftCardAmount: '250', budget: '3000', currency: 'USD' } }));
+    const m = q.log.mails.find(x => x.to === 'owner@example.com');
+    ok(m.replyTo === 'ana@x.org', 'owner notice replies to the requester');
+    ok(['Need by: 2026-11-20', 'Budget: 3000 USD', 'Gift card: 250 USD', 'Reach them by: WhatsApp'].every(t => m.body.includes(t) && m.htmlBody.includes(t)), 'owner notice has what a quote needs', m.body);
+    ok(m.htmlBody.includes('Gift for mom') && !m.htmlBody.includes('Private note'), 'item notes in the HTML notice, request note only flagged');
+  }
+  // bot traps: never swallow a request that came with a personal invite
+  {
+    const b = makeEnv(); b.X.setup();
+    ok(b.post(payload({ hp: 'x' })).ok && b.log.mails.length === 0, 'open form: hidden field filled in is dropped quietly');
+    const st = b.X.adminAddInvite('Lopez family');
+    const r = b.post(payload({ hp: 'x', elapsedMs: -5000, invite: st.added }));
+    ok(r.ok && b.log.mails.length > 0, 'personal invite: the request is still saved', r);
+  }
   // cap: 30/day via properties
   const t0 = Date.UTC(2026, 9, 3, 1, 0, 0);
   const env2 = makeEnv({ mailQuota: 1000, settings: { MAX_PER_HOUR: 1000 } }); env2.setNow(t0);

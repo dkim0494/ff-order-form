@@ -182,6 +182,24 @@
     }
     return 'bag';
   }
+  // Everyday words for each picture, so search finds a "tablet" or a "speaker" by any name.
+  const ART_WORDS = {
+    laptop: 'laptop notebook computer', desktop: 'desktop computer', box: 'desktop computer', 'box-tall': 'desktop computer', tower: 'desktop computer',
+    display: 'monitor screen', phone: 'smartphone mobile cell', fold: 'smartphone mobile cell foldable', tablet: 'tablet', watch: 'smartwatch',
+    vision: 'vr ar headset goggles', buds: 'earbuds earphones headphones', headphones: 'headphones earphones', pill: 'bluetooth speaker',
+    homepod: 'smart speaker', homepodmini: 'smart speaker', tv: 'streaming box', pencil: 'stylus pen', power: 'charger plug', magsafe: 'charger wireless',
+    airtag: 'tracker finder', battery: 'power bank',
+  };
+  const squash = s => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  function searchProducts(q) {
+    const terms = q.trim().toLowerCase().split(/\s+/);
+    const joined = squash(q); // "iphone18" and "mac book" match too
+    return PRODUCTS.filter(p => {
+      const hay = `${p.name} ${p.blurb || ''} ${p.group || ''} ${CATEGORY_NAME.get(p.category) || ''}`.toLowerCase();
+      const words = (ART_WORDS[artKey(p)] || '').split(' '); // from the start of a word: "phone" isn't "earphones"
+      return terms.every(t => hay.includes(t) || words.some(x => x.startsWith(t))) || (joined.length > 3 && squash(p.name).includes(joined));
+    });
+  }
   // The first colour choice, so cards and the configurator header start tinted alike.
   function firstHex(p) {
     const o = ((p && p.options) || []).find(x => x.type === 'color' && (x.choices || []).length);
@@ -321,8 +339,8 @@
     if (!d || d.v !== 1 || !Array.isArray(d.items)) return null;
     if (!(Date.now() - (d.savedAt || d.startedAt || 0) < DRAFT_TTL)) {
       storage.del(DRAFT_KEY);
-      if (!d.inviteFromLink || !d.invite) return null;
-      const b = blankState(); // keep only the invite code from the link
+      if (!(d.inviteFromLink || d.inviteOk) || !d.invite) return null;
+      const b = blankState(); // keep only the invite, which is checked again on load
       b.invite = d.invite; b.inviteFromLink = true;
       return b;
     }
@@ -347,9 +365,17 @@
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => { S.savedAt = Date.now(); storage.set(DRAFT_KEY, S); }, 250);
   }
+  // Clears everything typed. A working invite stays, or the person would be locked out.
   function resetAll() {
+    const old = S;
     storage.del(DRAFT_KEY);
+    clearTimeout(saveTimer);
+    UI.unfinished.clear();
     S = blankState();
+    if (old.invite && (old.inviteFromLink || old.inviteOk)) {
+      S.invite = old.invite; S.inviteFromLink = old.inviteFromLink; S.inviteOk = old.inviteOk; S.inviteName = old.inviteName;
+      save();
+    }
   }
 
   /* ------------------------------------------------------- catalog logic */
@@ -963,11 +989,13 @@
   function openConfigurator(product, editId) {
     if (atLineLimit(editId)) return;
     const existing = editId ? S.items.find(i => i.id === editId) : null;
+    // A sheet closed before "Add to Bag" (a stray tap outside it) reopens as it was left.
+    const seed = existing || UI.unfinished.get(product.id) || null;
     const country = S.country;
     const opts = (product.options || []).map(o => resolveOption(o, country)).filter(Boolean);
     const sel = {};
-    if (existing) {
-      for (const o of opts) if (existing.sel && existing.sel[o.id] != null) sel[o.id] = existing.sel[o.id];
+    if (seed) {
+      for (const o of opts) if (seed.sel && seed.sel[o.id] != null) sel[o.id] = seed.sel[o.id];
     }
     for (const o of opts) {
       if (sel[o.id] != null) continue;
@@ -976,15 +1004,15 @@
         if (d && o.choices.some(c => c.value === d)) sel[o.id] = d;
       }
     }
-    let qty = existing ? existing.qty : 1;
+    let qty = seed ? seed.qty : 1;
     const acDef = appleCareFor(product, country);
-    const ac = existing && existing.ac ? Object.assign({}, existing.ac) : { plan: '', billing: '' };
+    const ac = seed && seed.ac ? Object.assign({}, seed.ac) : { plan: '', billing: '' };
     // Older drafts stored a plan name or "help me choose"; both mean "yes" where AppleCare is sold.
     if (ac.plan && ac.plan !== 'none') ac.plan = acDef ? 'yes' : '';
     ac.billing = '';
-    let engraveOn = !!(existing && existing.engraving);
-    let engraving = existing ? existing.engraving || '' : '';
-    let notes = existing ? existing.notes || '' : '';
+    let engraveOn = !!(seed && seed.engraving);
+    let engraving = seed ? seed.engraving || '' : '';
+    let notes = seed ? seed.notes || '' : '';
     const errs = new Map();
     const resetNote = new Map(); // option id -> the value an earlier change cleared
 
@@ -1155,6 +1183,13 @@
     refresh();
 
     labelBtn();
+    let added = false;
+    const snapshot = () => ({ sel: Object.assign({}, sel), qty, ac: Object.assign({}, ac), engraving: engraveOn ? engraving : '', notes });
+    const untouched = JSON.stringify(snapshot());
+    if (!existing) sheet.dlg.addEventListener('close', () => {
+      if (added) UI.unfinished.delete(product.id);
+      else if (JSON.stringify(snapshot()) !== untouched) UI.unfinished.set(product.id, snapshot());
+    }, { once: true });
     sheet.foot.append(submitBtn);
     submitBtn.addEventListener('click', () => {
       errs.clear();
@@ -1188,7 +1223,6 @@
         }
         return;
       }
-      // Keyboard, carrier and AppleCare depend on the country; colors and sizes don't.
       // Keyboard, carrier, AppleCare and region-limited choices (bands, cellular,
       // adapters…) depend on the country; colors and sizes don't.
       const regionalOpt = o => !!o.ref || o.choices.some(c => Array.isArray(c.regions) && c.regions.length);
@@ -1213,6 +1247,7 @@
       };
       if (existing) S.items[S.items.indexOf(existing)] = item;
       else S.items.push(item);
+      added = true;
       save();
       // Sheet slides away, the card's badge pops, the art flies to the bag, then the count bumps.
       const src = existing ? null : document.querySelector(`.product[data-pid="${CSS.escape(product.id)}"] .art`);
@@ -1223,11 +1258,11 @@
     });
   }
 
-  function openCustomItem(editId) {
+  function openCustomItem(editId, name) {
     if (atLineLimit(editId)) return;
     const existing = editId ? S.items.find(i => i.id === editId) : null;
     const v = {
-      name: existing ? existing.name : '',
+      name: existing ? existing.name : String(name || '').slice(0, 120), // what they searched for
       details: existing ? ((existing.spec || [])[0] || {}).value || '' : '',
       link: existing ? existing.link || '' : '',
     };
@@ -1249,6 +1284,7 @@
       errs.clear();
       if (!v.name.trim()) errs.set('c.name', 'Enter the product name.');
       if (!v.details.trim()) errs.set('c.details', 'Add a few details so the right thing gets ordered.');
+      if (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(v.link.trim())) v.link = 'https://' + v.link.trim(); // "apple.com/…" is fine
       if (v.link.trim() && !/^https?:\/\/\S+\.\S+/i.test(v.link.trim())) errs.set('c.link', 'Enter a full link starting with https://, or leave it blank.');
       checkSensitive(errs, 'c.name', v.name);
       checkSensitive(errs, 'c.details', v.details);
@@ -1336,7 +1372,7 @@
       const sub = bagSheet.head.querySelector('p');
       if (sub) sub.textContent = S.items.length ? plural(totalQty(), 'item') : '';
       // Edit from here opens the configurator once this sheet has finished closing.
-      bagSheet.body.replaceChildren(h('div', { class: 'pt-2' }, bagList({ onAction: run => {
+      bagSheet.body.replaceChildren(h('div', null, bagList({ onAction: run => {
         if (!bagSheet) { run(); return; }
         bagSheet.dlg.addEventListener('close', run, { once: true });
         bagSheet.close();
@@ -1427,7 +1463,7 @@
 
   /* ------------------------------------------------------- step: products */
 
-  const UI = { cat: (CATEGORIES[0] || {}).id || '', q: '' };
+  const UI = { cat: (CATEGORIES[0] || {}).id || '', q: '', unfinished: new Map() };
 
   function productCard(p) {
     const hex = firstHex(p);
@@ -1440,8 +1476,8 @@
     if (S.items.some(i => i.pid === p.id)) card.append(h('span', { class: 'product-in-bag', title: 'In your bag' }, icon('check')));
     return card;
   }
-  function otherCard() {
-    return h('button', { class: 'product other', id: 'product-other', type: 'button', onclick: () => openCustomItem() },
+  function otherCard(name) {
+    return h('button', { class: 'product other', id: 'product-other', type: 'button', onclick: () => openCustomItem(null, name) },
       art('other'),
       h('span', { class: 'product-name', text: 'Something else' }),
       h('span', { class: 'product-blurb', text: 'Can’t find it? Describe it.' }));
@@ -1499,14 +1535,10 @@
       const frag = document.createDocumentFragment();
       const q = UI.q.trim().toLowerCase();
       if (q) {
-        const terms = q.split(/\s+/);
-        const hits = PRODUCTS.filter(p => {
-          const hay = `${p.name} ${p.blurb || ''} ${p.group || ''} ${CATEGORY_NAME.get(p.category) || ''}`.toLowerCase();
-          return terms.every(t => hay.includes(t));
-        });
+        const hits = searchProducts(q);
         status.textContent = hits.length ? `${plural(hits.length, 'result')} for “${UI.q.trim()}”` : `No matches for “${UI.q.trim()}”`;
         if (!hits.length) frag.append(h('p', { class: 'empty-search', text: 'Try another name, or add it as “Something else”.' }));
-        frag.append(h('div', { class: 'products' }, hits.map(productCard), otherCard()));
+        frag.append(h('div', { class: 'products' }, hits.map(productCard), otherCard(hits.length ? '' : UI.q.trim())));
         grid.replaceChildren(frag);
         return;
       }
@@ -1547,7 +1579,7 @@
     setTimeout(placeIndicator, 0); // frames don't run in a hidden tab; a timer still does
 
     return h('div', { class: 'step' },
-      stepHead(stepEyebrow(0), 'What would you like?', 'Choose products and configure them the way you would in an Apple Store. Add as many as you need.'),
+      stepHead(stepEyebrow(0), 'What would you like?', 'Pick what you’d like and set it up your way. You won’t see prices here: you’ll get a final price to approve before anything is ordered.'),
       h('div', { class: 'shop' },
         h('aside', { class: 'shop-aside' + (S.items.length ? '' : ' empty') }, h('div', { class: 'card', id: 'bag-panel' }, ...bagPanelContent())),
         h('div', null,
@@ -1562,6 +1594,14 @@
     { value: 'iPhone', art: 'phone' }, { value: 'iPad', art: 'tablet' }, { value: 'Mac', art: 'laptop' },
     { value: 'Apple Watch', art: 'watch' }, { value: 'Other', art: 'other' },
   ];
+  const SERIAL_HINT = {
+    iPhone: 'In Settings > General > About, or dial *#06#. It’s also on the original box.',
+    iPad: 'In Settings > General > About. It’s also on the original box.',
+    Mac: 'In Apple menu > About This Mac. It’s also on the original box.',
+    'Apple Watch': 'On the watch, in Settings > General > About. It’s also on the original box.',
+    Other: 'Usually on the back or underside of the device, or on the original box.',
+  };
+  const serialHint = type => SERIAL_HINT[type] || 'Usually in Settings > General > About, or on the original box.';
   const blankDevice = () => ({ id: newId(), type: '', model: '', serial: '', works: '', damage: '' });
 
   function renderTradeIn() {
@@ -1589,11 +1629,15 @@
               },
             })),
           h('div', { class: 'stack' },
-            choiceGroup({ key: `ti.${i}.type`, legend: 'What is it?', value: d.type, choices: DEVICE_TYPES.map(x => ({ value: x.value, art: x.art })), onChange: v => { d.type = v; save(); } }),
+            choiceGroup({ key: `ti.${i}.type`, legend: 'What is it?', value: d.type, choices: DEVICE_TYPES.map(x => ({ value: x.value, art: x.art })), onChange: v => {
+              d.type = v; save();
+              const hint = card.querySelector(`#${fid(`ti.${i}.serial`)}-hint`);
+              if (hint) hint.textContent = serialHint(v);
+            } }),
             textField({ key: `ti.${i}.model`, label: 'Model', placeholder: 'e.g. iPhone 13 mini 128GB', value: d.model, maxlength: 80, onInput: v => { d.model = v; save(); } }),
             textField({
               key: `ti.${i}.serial`, label: 'Serial number or IMEI', value: d.serial, maxlength: 24, autocapitalize: 'characters', spellcheck: false,
-              hint: 'On iPhone or iPad: Settings > General > About. On Mac: Apple menu > About This Mac. On Apple Watch: Settings > General > About.',
+              hint: serialHint(d.type),
               onInput: v => { d.serial = v; save(); },
             }),
             choiceGroup({ key: `ti.${i}.works`, legend: 'Does it turn on and work normally?', value: d.works, cols: 2, choices: [{ value: 'Yes' }, { value: 'No' }], onChange: v => { d.works = v; save(); } }),
@@ -1617,7 +1661,7 @@
     paintDevices();
 
     return h('div', { class: 'step narrow' },
-      stepHead(stepEyebrow(1), 'Trading anything in?', 'Trade-in credit can lower the price of your new device. If you’re not trading anything in, choose No.'),
+      stepHead(stepEyebrow(1), 'Trading anything in?', 'Credit for an old device can lower your price.'),
       h('div', { class: 'card' },
         choiceGroup({
           key: 'ti.has', legend: 'Do you have a device to trade in?', value: t.has, cols: 2,
@@ -1654,15 +1698,44 @@
     return h('div', { class: 'field filled' }, h('div', { class: 'field-control' }, display, h('label', { class: 'float', for: id, text: 'Code' }), sel, icon('chevron')));
   }
 
+  // Common slips in email domains. A wrong address means the confirmation never arrives.
+  const EMAIL_SLIPS = {
+    'gmail.com': /^(gmial|gmai|gmal|gamil|gnail|gmaill|gmail)\.(com|con|co|cm|om)$/,
+    'icloud.com': /^(iclod|icoud|iclould|icloud)\.(com|con|co|cm|om)$/,
+    'hotmail.com': /^(hotmial|hotmal|hotmai|hotmail)\.(com|con|cm|om)$/,
+    'outlook.com': /^(outlok|outloo|outlook)\.(com|con|cm|om)$/,
+    'yahoo.com': /^(yaho|yhaoo|yahooo|yahoo)\.(com|con|cm|om)$/,
+  };
+  function emailFix(email) {
+    const m = /^(\S+)@([^@\s]+)$/.exec(String(email || '').trim());
+    if (!m) return '';
+    const domain = m[2].toLowerCase();
+    for (const [good, re] of Object.entries(EMAIL_SLIPS)) if (domain !== good && re.test(domain)) return `${m[1]}@${good}`;
+    return '';
+  }
+
   function renderYou() {
     const y = S.you;
+    const emailField = textField({ key: 'you.email', label: 'Email', type: 'email', inputmode: 'email', autocomplete: 'email', spellcheck: false, autocapitalize: 'off', maxlength: 120, value: y.email, hint: 'Your confirmation goes here.', onInput: v => { y.email = v; save(); if (!emailFix(v)) emailTip.replaceChildren(); } });
+    const emailInput = emailField.querySelector('input');
+    const emailTip = h('p', { class: 'field-tip', role: 'status' });
+    function paintEmailTip() {
+      const fix = emailFix(y.email);
+      setKids(emailTip, fix ? ['Did you mean ', h('button', {
+        class: 'link-btn', type: 'button', text: fix,
+        onclick: () => { y.email = fix; emailInput.value = fix; save(); clearError('you.email'); emailTip.replaceChildren(); emailInput.focus(); },
+      }), '?'] : null);
+    }
+    emailInput.addEventListener('change', paintEmailTip);
+    emailField.append(emailTip);
+    paintEmailTip();
     return h('div', { class: 'step narrow' },
       stepHead(stepEyebrow(2), 'Your details.', 'Use your name exactly as it appears on your photo ID. It’s checked at pickup.'),
       h('div', { class: 'card stack' },
         h('div', { class: 'row cols-2' },
           textField({ key: 'you.first', label: 'First name', value: y.first, autocomplete: 'given-name', maxlength: NAME_MAX, onInput: v => { y.first = v; save(); } }),
           textField({ key: 'you.last', label: 'Last name', value: y.last, autocomplete: 'family-name', maxlength: NAME_MAX, onInput: v => { y.last = v; save(); } })),
-        textField({ key: 'you.email', label: 'Email', type: 'email', inputmode: 'email', autocomplete: 'email', spellcheck: false, autocapitalize: 'off', maxlength: 120, value: y.email, hint: 'Your confirmation and updates go here.', onInput: v => { y.email = v; save(); } }),
+        emailField,
         h('div', { class: 'phone-row' },
           dialField(() => y, patch => { Object.assign(y, patch); save(); }, 'you.dial'),
           textField({ key: 'you.phone', label: 'Phone number', type: 'tel', inputmode: 'tel', autocomplete: 'tel-national', maxlength: 24, value: y.phone, onInput: v => { y.phone = v; save(); } }))),
@@ -1898,6 +1971,7 @@
   }
 
   let SUBMIT_ERROR = null;
+  let SUBMIT_UNSURE = false; // no answer came back, so it may have arrived
 
   function renderReview() {
     const p = S.pay;
@@ -1930,14 +2004,14 @@
       ? S.tradeIn.devices.map((d, i) => kv([[S.tradeIn.devices.length > 1 ? `Device ${i + 1}` : 'Device', `${d.type} · ${d.model.trim()}`], ['Serial / IMEI', normSerial(d.serial)], ['Condition', `${d.works === 'Yes' ? 'Works normally' : 'Doesn’t work normally'}, ${d.damage === 'Yes' ? 'has damage' : 'no damage'}`]]))
       : h('p', { class: 'bag-item-meta', text: 'No trade-in' });
 
-    const honeypot = h('input', { type: 'text', id: 'hp-website', name: 'website', tabindex: '-1', autocomplete: 'off', 'aria-hidden': 'true' });
-    const hpWrap = h('div', { class: 'sr-only', 'aria-hidden': 'true' }, h('label', { for: 'hp-website', text: 'Website' }), honeypot);
+    const honeypot = h('input', { type: 'text', id: 'hp-field', name: 'ff-leave-empty', tabindex: '-1', autocomplete: 'off', 'data-1p-ignore': true, 'data-lpignore': 'true', 'aria-hidden': 'true' });
+    const hpWrap = h('div', { class: 'sr-only', 'aria-hidden': 'true' }, h('label', { for: 'hp-field', text: 'Leave this empty' }), honeypot);
 
     const errBox = h('div', { id: 'submit-error' });
     if (SUBMIT_ERROR) errBox.append(submitErrorCard(SUBMIT_ERROR));
 
     return h('div', { class: 'step' },
-      stepHead(stepEyebrow(4), 'Review and send.', 'Check everything, then send your request. Nothing is ordered until you approve the final price.'),
+      stepHead(stepEyebrow(4), 'Review and send.', 'Choose how you’ll pay, check the details, then send. Nothing is ordered until you approve the final price.'),
       h('div', { class: 'review-grid' },
         h('section', { class: 'card span-2' },
           h('h2', { class: 'section-title', text: 'Payment' }),
@@ -1979,7 +2053,7 @@
         text: 'Email It Instead',
       }) : null);
     return h('div', { class: 'card alert mt-4', role: 'alert' },
-      h('h2', { class: 'section-title', tabindex: '-1', text: 'Your request wasn’t sent.' }),
+      h('h2', { class: 'section-title', tabindex: '-1', text: SUBMIT_UNSURE ? 'We couldn’t confirm your request.' : 'Your request wasn’t sent.' }),
       h('p', { class: 'section-sub mb-0', text: err }),
       actions);
   }
@@ -2006,17 +2080,27 @@
 
   function renderDone() {
     const d = DONE || {};
+    const items = Array.isArray(d.items) ? d.items : [];
+    const via = ['Text message', 'Email', 'Phone call'].includes(d.contact) ? d.contact.toLowerCase() : d.contact;
     return h('div', { class: 'step done-screen' },
       h('div', { class: 'done-check' }, svg(ICON.done)),
       h('h1', { class: 'step-title', tabindex: '-1', text: 'Request sent.' }),
       h('p', { class: 'step-sub', text: d.first ? `Thanks, ${d.first}. Here’s your reference number.` : 'Here’s your reference number.' }),
       refControl(d.ref || ''),
-      d.emailed && d.email ? h('p', { class: 'bag-item-meta', text: `A confirmation was sent to ${d.email}.` }) : null,
+      d.emailed && d.email ? h('p', { class: 'bag-item-meta', text: `A confirmation is on its way to ${d.email}. If you don’t see it, check your spam folder.` }) : null,
+      !d.emailed && !d.demo ? h('p', { class: 'bag-item-meta', text: 'Save this number in case you have a question.' }) : null,
       d.demo ? h('p', { class: 'bag-item-meta', text: 'Preview mode: nothing was actually sent.' }) : null,
       h('ol', { class: 'next-steps' },
-        h('li', null, h('strong', { text: 'You’ll get a final price.' }), 'It includes any discount, trade-in credit, AppleCare, and tax. Nothing is ordered until you approve it.'),
+        h('li', null, h('strong', { text: via ? `You’ll get a final price by ${via}.` : 'You’ll get a final price.' }), 'It includes any discount, trade-in credit, AppleCare, and tax. Nothing is ordered until you approve it.'),
         h('li', null, h('strong', { text: 'Pay once you approve.' }), 'Use the payment method you chose. Never send card numbers by message.'),
         h('li', null, h('strong', { text: d.method === 'pickup' ? 'Pick it up.' : 'Watch for delivery.' }), d.method === 'pickup' ? 'You’ll get the pickup details when it’s ready. Bring your photo ID.' : 'You’ll get tracking details once it ships.')),
+      items.length ? h('section', { class: 'card done-items' },
+        h('h2', { class: 'section-title', text: 'What you asked for' }),
+        h('ul', { class: 'bag-list' }, items.map(i => h('li', { class: 'bag-item' },
+          art(i.custom ? 'other' : artKey({ category: i.cat, name: i.name }), i.hex),
+          h('div', null,
+            h('div', { class: 'bag-item-name', text: i.qty > 1 ? `${i.name} × ${i.qty}` : i.name }),
+            i.text ? h('div', { class: 'bag-item-meta', text: i.text }) : null))))) : null,
       h('button', { class: 'btn secondary', type: 'button', text: 'Start a New Request', onclick: () => {
         DONE = null;
         try { window.sessionStorage.removeItem(DONE_KEY); } catch (e) { /* ignore */ }
@@ -2078,12 +2162,15 @@
         instructions: d.instructions.trim(),
       };
     }
-    const honeypot = document.getElementById('hp-website');
+    // A clock set back since the form was opened gives a negative time, which the server
+    // would take for a bot. Leave it out then.
+    const elapsed = Date.now() - (S.startedAt || Date.now());
+    const honeypot = document.getElementById('hp-field');
     return {
       v: 1,
       submissionId: S.sid,
       hp: honeypot ? honeypot.value : '',
-      elapsedMs: Date.now() - (S.startedAt || Date.now()),
+      elapsedMs: elapsed >= 0 ? elapsed : undefined,
       invite: S.invite.trim(),
       catalogVersion: CATALOG.version || '',
       country: S.country,
@@ -2211,15 +2298,15 @@
     setBusy(false);
     paintProgress();
     if (res && res.ok) {
-      DONE = { ref: res.id, email: S.you.email.trim(), emailed: !!res.emailed, demo: !!res.demo, first: S.you.first.trim(), method: S.delivery.method };
+      DONE = { ref: res.id, email: S.you.email.trim(), emailed: !!res.emailed, demo: !!res.demo, first: S.you.first.trim(), method: S.delivery.method, contact: S.you.contact,
+        items: S.items.map(i => ({ name: i.name, qty: i.qty || 1, cat: i.cat, custom: !!i.custom, hex: i.hex || '', text: i.custom ? '' : itemLines(Object.assign({}, i, { engraving: '', link: '', notes: '' })).join(' · ') })) };
       try { window.sessionStorage.setItem(DONE_KEY, JSON.stringify(DONE)); } catch (e) { /* ignore */ }
-      const keep = (S.inviteFromLink || S.inviteOk) && S.invite ? { invite: S.invite, fromLink: S.inviteFromLink, ok: S.inviteOk, name: S.inviteName } : null;
       resetAll();
-      if (keep) { S.invite = keep.invite; S.inviteFromLink = keep.fromLink; S.inviteOk = keep.ok; S.inviteName = keep.name; save(); }
       location.hash = 'done';
       return;
     }
     const code = (res && res.error) || 'server';
+    SUBMIT_UNSURE = code === 'network' || code === 'bad_response';
     if (code === 'invite') {
       S.inviteOk = false; S.inviteNeeded = true; S.inviteFromLink = false; UI.gateTried = true;
       save();
@@ -2233,7 +2320,7 @@
     } else if (code === 'offline') {
       SUBMIT_ERROR = 'You appear to be offline. Check your connection and try again. Your progress is saved on this device.';
     } else if (code === 'network') {
-      SUBMIT_ERROR = 'Couldn’t reach the server. Check your connection and try again. Your progress is saved on this device.';
+      SUBMIT_ERROR = 'Couldn’t reach the server. Check your connection and try again. Your progress is saved on this device, and trying again won’t send it twice.';
     } else {
       SUBMIT_ERROR = SERVER_MSG[code] || 'Something went wrong on our end. Try again, or copy your details and send them by message.';
     }
@@ -2305,36 +2392,54 @@
   // With inviteCodeRequired (or after the server refused a code) nothing shows until the
   // invite is verified. #invite=CODE links verify on their own; preview mode accepts any code.
   const gateNeeded = () => !!(CFG.inviteCodeRequired || S.inviteNeeded) && !S.inviteOk;
+  // People paste the whole link, or the message around it, as often as the bare code.
+  function inviteFrom(text) {
+    const m = /[#?&]invite=([^&\s]+)/.exec(String(text || ''));
+    if (!m) return String(text || '').trim();
+    try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; }
+  }
+  function showPaused() {
+    if (document.getElementById('paused')) return;
+    document.querySelector('.topbar').after(h('div', { class: 'demo-banner', id: 'paused', role: 'status' },
+      h('strong', { text: 'Requests are paused right now. ' }), 'You can still fill this in. It’s saved on this device for two weeks, so you can send it later.'));
+  }
   async function verifyInvite(code) {
     code = String(code || '').trim();
     if (!code) return { ok: false, error: 'empty' };
     if (!CFG.endpoint) return { ok: true, name: '' };
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = setTimeout(() => ctrl && ctrl.abort(), 20000);
     try {
       const url = CFG.endpoint + (CFG.endpoint.includes('?') ? '&' : '?') + 'invite=' + encodeURIComponent(code);
-      const res = await fetch(url, { redirect: 'follow', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
+      const res = await fetch(url, { redirect: 'follow', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', signal: ctrl ? ctrl.signal : undefined });
       const data = await res.json();
+      if (data && data.ok && data.accepting === false) showPaused();
       return data && data.ok ? { ok: true, name: data.name || '' } : { ok: false, error: 'invalid' };
     } catch (e) {
       return { ok: false, error: 'network' };
+    } finally {
+      clearTimeout(timer);
     }
   }
   let inviteCheck = null;
   function renderGate() {
     const field = textField({
-      key: 'invite', label: 'Invite code', value: S.invite, maxlength: 64, autocapitalize: 'off', spellcheck: false, autocomplete: 'off',
-      hint: 'It’s in the link or message you were sent.', onInput: v => { S.invite = v; },
+      key: 'invite', label: 'Invite code', value: S.invite, maxlength: 1000, autocapitalize: 'off', spellcheck: false, autocomplete: 'off',
+      hint: 'Paste the code or the whole link.', onInput: v => { S.invite = v; },
     });
     const btn = h('button', { class: 'btn', type: 'button', text: 'Continue' });
     const status = h('p', { class: 'gate-status', role: 'status', 'aria-live': 'polite' });
     async function attempt(fromLink) {
       if (inviteCheck) return;
-      const code = String(S.invite || '').trim();
+      const code = inviteFrom(S.invite);
       btn.setAttribute('aria-disabled', 'true');
       btn.replaceChildren(h('span', { class: 'spinner', 'aria-hidden': 'true' }), 'Checking…');
-      status.textContent = fromLink ? 'Checking your invite…' : '';
+      status.textContent = '';
       inviteCheck = verifyInvite(code);
       const r = await inviteCheck;
       inviteCheck = null;
+      // Another link was opened while this one was being checked: check that one instead.
+      if (!step.isConnected && inviteFrom(S.invite) !== code) { CUR = -2; onRoute(); return; }
       if (r.ok) {
         S.invite = code; S.inviteOk = true; S.inviteName = r.name || ''; S.inviteNeeded = false;
         save();
@@ -2348,19 +2453,26 @@
       status.textContent = '';
       UI.gateTried = true;
       S.inviteFromLink = false;
+      if (!step.isConnected) { onRoute(); return; }
+      if (fromLink) step.replaceChildren(head, card);
       const msg = r.error === 'network' ? 'Couldn’t check the invite. Check your connection and try again.'
         : r.error === 'empty' ? 'Enter the invite code you were sent.'
-        : SERVER_MSG.invite;
+        : fromLink ? SERVER_MSG.invite
+        : 'That code isn’t valid. Check it for typos, or ask for a new link.';
       markInvalid(field, msg);
       const input = field.querySelector('input');
       if (input) input.focus({ preventScroll: true });
     }
     btn.addEventListener('click', () => attempt(false));
     field.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); attempt(false); } });
-    const step = h('div', { class: 'step narrow gate' },
-      stepHead('Invitation only', 'You’ll need an invite.', `${CFG.title} takes order requests from friends and family. Open the link you were sent, or enter your invite code.`),
-      h('div', { class: 'card gate-card' }, field, h('div', { class: 'btn-row' }, btn), status));
-    if (S.inviteFromLink && S.invite && !UI.gateTried) setTimeout(() => attempt(true), 0);
+    const head = stepHead('Invitation only', 'You’ll need an invite.', `${CFG.title} takes order requests from friends and family. Open the link you were sent, or enter your invite code.`);
+    const card = h('div', { class: 'card gate-card' }, field, h('div', { class: 'btn-row' }, btn), status);
+    // Coming from a link there's nothing to type, so don't ask for a code while it's checked.
+    const auto = !!(S.inviteFromLink && S.invite && !UI.gateTried);
+    const step = h('div', { class: 'step narrow gate' }, auto
+      ? [stepHead('', 'Opening your invite.', 'This takes a few seconds.'), h('span', { class: 'spinner gate-spinner', role: 'status', 'aria-label': 'Checking your invite' })]
+      : [head, card]);
+    if (auto) setTimeout(() => attempt(true), 0);
     return step;
   }
 
@@ -2395,6 +2507,7 @@
     }
     S.maxStep = Math.max(S.maxStep, cur + 1);
     save();
+    document.querySelectorAll('.toast:not(.has-action)').forEach(el => el.remove()); // it was about the step they're leaving
     go(target != null ? target : cur + 1);
   }
   function focusFirstError() {
@@ -2408,6 +2521,7 @@
   }
 
   function rerender() {
+    if (CUR >= 0 && gateNeeded()) { onRoute(); return; } // never draw a step over the gate
     const main = document.getElementById('main');
     const y = window.scrollY;
     const cur = currentStep();
@@ -2451,6 +2565,7 @@
     CUR = i;
     if (i >= 0) S.maxStep = Math.max(S.maxStep || 0, i);
     if (changed) { ERR = new Map(); SUBMIT_ERROR = null; }
+    document.body.classList.toggle('gated', i >= 0 && gateNeeded());
     if (i >= 0 && gateNeeded()) {
       const main = document.getElementById('main');
       main.replaceChildren(renderGate());
@@ -2539,7 +2654,11 @@
       document.getElementById('main').append(h('div', { class: 'card' }, 'The product catalog didn’t load. Check that data/catalog.js is present.'));
     }
 
-    window.addEventListener('hashchange', onRoute);
+    window.addEventListener('hashchange', () => {
+      // Swiping back with a sheet open: don't leave it floating over another step.
+      document.querySelectorAll('dialog[open]').forEach(d => d.close());
+      onRoute();
+    });
     if (!window.location.hash) history.replaceState(null, '', '#' + STEPS[0].id);
     onRoute();
     booted = true;

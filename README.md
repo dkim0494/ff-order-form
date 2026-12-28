@@ -100,7 +100,7 @@ After editing `Code.gs`, go to **Deploy > Manage deployments**, click the pencil
 
 - **Orders tab:** one row per request. Change **Status** as you go: New → Quoted → Approved → Paid → Ordered → Ready / Shipped → Completed (or Cancelled). "Status updated" is stamped automatically. Use **My notes** for anything internal.
 - **Items tab:** one row per product with its full configuration. Tick **Ordered** as you place each one.
-- You get a short email for each new request, and the requester gets a confirmation with a reference number like `FF-7K3QH`.
+- You get an email for each new request with what you need to quote it: products, need-by date, budget, payment, trade-in and how to reach them. Reply to it and your message goes to the requester. The requester gets a confirmation with a reference number like `FF-7K3QH`.
 - If a requester configured something for another country (say, a Japanese keyboard), the item says "Configured for JP".
 
 ## Privacy and security
@@ -113,16 +113,16 @@ After editing `Code.gs`, go to **Deploy > Manage deployments**, click the pencil
 
 - Over HTTPS straight to your Sheet. There are no third-party scripts, fonts, analytics, or trackers, and the page makes no requests except to your endpoint.
 - The Sheet is private to you. The script uses `@OnlyCurrentDoc`, so it can't open your other files.
-- Your notification email includes the products, notes, and engraving, but not phone numbers or addresses. Those copies stay in your Gmail until you delete them.
+- Your notification email includes the products, item notes, engraving, budget, and the requester's email (as the reply address), but not phone numbers or addresses. Those copies stay in your Gmail until you delete them.
 - The requester's confirmation contains only their first name, the reference number, and the item count, so it can't be used to send anyone else's text to a stranger. It's capped at 30 a day and stops when fewer than 20 emails are left, so confirmations can't use up the quota for your own notices. Without an invite code, though, a flood of fake requests could still use up your daily email quota.
 
 **How long it's kept:** every day, a clean-up erases phone numbers, addresses, pickup/recipient details, trade-in serials, engraving text, item notes, custom-item descriptions, and "Other" payment text from orders that have been **Completed** or **Cancelled** for 60 days. Change `RETENTION_DAYS` in Code.gs. Names, emails, and products are kept as a purchase record. Orders you never close are never cleaned up, so mark them as you finish.
 
-**Abuse protection:** a hidden bot trap, a minimum fill time, rate limits (40 requests an hour overall, 6 per email address every 6 hours), size limits, server-side validation, duplicate-submit protection, and plain-text cells so nothing typed can run as a spreadsheet formula. The invite code (setup step 4) is the main lock: without it, anyone who finds the endpoint can post to it within those limits.
+**Abuse protection:** a hidden bot trap and a minimum fill time (skipped for people with a personal invite, so a real request is never dropped), rate limits (40 requests an hour overall, 6 per email address every 6 hours), size limits, server-side validation, duplicate-submit protection, and plain-text cells so nothing typed can run as a spreadsheet formula. The invite code (setup step 4) is the main lock: without it, anyone who finds the endpoint can post to it within those limits.
 
 **On shared devices:** an unfinished form is saved on that device so people can come back to it. Drafts expire after 14 days, and the footer has a link to clear the form.
 
-**Pausing:** set `ACCEPTING: false` in Code.gs to stop new requests.
+**Pausing:** set `ACCEPTING: false` in Code.gs and deploy a new version to stop new requests. People opening an invite link are told right away and can still save a draft.
 
 ## Keeping the catalog current
 

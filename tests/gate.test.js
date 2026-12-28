@@ -16,6 +16,8 @@ function fakeFetch(calls) {
   };
 }
 
+const GATE = { inviteCodeRequired: true, endpoint: 'https://script.example/exec' };
+
 (async () => {
   const problems = [];
   const expect = (cond, msg) => { if (!cond) problems.push(msg); };
@@ -90,6 +92,49 @@ function fakeFetch(calls) {
     await B.wait(20);
     expect(!B.$('.gate') && B.$('.cats'), 'no gate when invites are not required');
     B.w.close();
+  }
+
+  // 5. A pasted link counts as the code; country and bag controls stay out of the way.
+  {
+    const calls = [];
+    const A = make({ config: GATE, fetch: fakeFetch(calls) });
+    await A.wait(20);
+    expect(A.w.document.body.classList.contains('gated'), 'page marked as gated');
+    const cs = A.$('#country-select'); cs.value = 'JP'; cs.dispatchEvent(new A.w.Event('change', { bubbles: true }));
+    expect(A.$('.gate') && !A.$('.cats'), 'changing country does not draw products over the gate');
+    type(A.w, A.$('[data-field="invite"] input'), `Here you go: https://x.example/form/#invite=${GOOD} see you`);
+    A.$$('.gate .btn').find(b => /Continue/.test(b.textContent)).click();
+    await A.wait(30);
+    expect(!A.$('.gate') && A.T.S.invite === GOOD, 'a pasted message with the link is accepted');
+    expect(calls.length === 1 && calls[0].url.endsWith('invite=' + GOOD), 'only the code is sent for checking');
+    // "Clear this form" wipes what was typed but doesn't lock an invited person out.
+    A.T.S.you.first = 'Sam';
+    A.$$('.site-foot button').pop().click();
+    await A.wait(30);
+    expect(!A.$('.gate') && A.T.S.inviteOk && !A.T.S.you.first, 'clearing the form keeps the invite');
+    A.w.close();
+  }
+
+  // 6. A link being checked says so and never asks for a code.
+  {
+    let release;
+    const slow = () => new Promise(r => { release = r; });
+    const A = make({ config: GATE, fetch: slow, hash: '#invite=' + GOOD });
+    await A.wait(20);
+    expect(/Opening your invite/.test(A.$('.step-title').textContent) && !A.$('[data-field="invite"]'), 'link shows an opening state, not the code field');
+    release({ json: async () => ({ ok: true, name: 'Lopez family', accepting: false }) });
+    await A.wait(30);
+    expect(A.$('.cats') && A.$('#paused'), 'opens, and says up front when requests are paused');
+    A.w.close();
+  }
+
+  // 7. An expired draft forgets the details but keeps a code that was typed in.
+  {
+    const old = { v: 1, items: [], savedAt: Date.now() - 20 * 86400000, invite: GOOD, inviteFromLink: false, inviteOk: true, you: { first: 'Sam' }, country: 'US' };
+    const A = make({ config: GATE, fetch: fakeFetch([]), storage: { 'ff-order-draft-v1': old } });
+    await A.wait(40);
+    expect(!A.$('.gate') && A.T.S.invite === GOOD && !A.T.S.you.first, 'typed invite survives draft expiry and is checked again');
+    A.w.close();
   }
 
   console.log(`gate problems: ${problems.length}`);
