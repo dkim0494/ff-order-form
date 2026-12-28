@@ -1386,6 +1386,7 @@ main[aria-busy="true"] { opacity: 0.72; pointer-events: none; transition: opacit
 
 .morphed, dialog.sheet[open].morphed:not(.closing) { animation: none; }
 html[data-vt]:not([data-vt="open"]) .topbar { view-transition-name: topbar; }
+html[data-vt]:not([data-vt="open"]) .pill-select { view-transition-name: pill; }
 html[data-vt]:not([data-vt="open"]) .actionbar { view-transition-name: actionbar; }
 html[data-vt="fwd"] main, html[data-vt="back"] main, html[data-vt="sent"] main { view-transition-name: page; }
 html[data-vt="fwd"] #bag-panel, html[data-vt="back"] #bag-panel { view-transition-name: bag; }
@@ -1395,7 +1396,7 @@ html[data-vt="open"] dialog.stage { view-transition-name: sheet; }
 html[data-vt="open"] dialog.stage .sheet-head > .art { view-transition-name: hero; }
 ::view-transition-group(*) { animation-duration: 0.42s; animation-timing-function: var(--ease); }
 ::view-transition-group(topbar), ::view-transition-group(actionbar) { z-index: 2; }
-::view-transition-group(hero) { z-index: 3; }
+::view-transition-group(hero), ::view-transition-group(pill) { z-index: 3; }
 html[data-vt="fwd"]::view-transition-old(page) { animation: vt-out 0.2s var(--ease) both; --to: -36px; }
 html[data-vt="fwd"]::view-transition-new(page) { animation: vt-in 0.42s 0.06s var(--ease) both; --from: 56px; }
 html[data-vt="back"]::view-transition-old(page) { animation: vt-out 0.2s var(--ease) both; --to: 36px; }

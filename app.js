@@ -1462,7 +1462,13 @@
                 class: 'link-btn danger', type: 'button', text: 'Remove', 'aria-label': `Remove trade-in ${i + 1}`, dataset: { act: 'remove-trade', id: d.id }, onclick: () => {
                   S.tradeIn.devices = S.tradeIn.devices.filter(x => x !== d);
                   S.tradeIn.has = S.tradeIn.devices.length ? 'yes' : 'no';
-                  save(); paintBag(false); toast('Trade-in removed.');
+                  save(); paintBag(false);
+                  toast('Trade-in removed.', { action: 'Undo', onAction: () => {
+                    if (S.tradeIn.devices.includes(d)) return;
+                    S.tradeIn.devices.splice(Math.min(i, S.tradeIn.devices.length), 0, d);
+                    S.tradeIn.has = 'yes';
+                    save(); paintBag(false);
+                  } });
                   refocus(document.body.cloneNode(false), '[data-act="add-trade"]');
                 },
               }))));
@@ -2340,6 +2346,27 @@
     }
   }
 
+  // Google's web apps now and then drop an answer, sometimes after the request was saved.
+  // One quiet second try settles it: the server answers a repeat with the same reference.
+  async function sendRequest(payload) {
+    const attempt = () => postJSON(CFG.endpoint, payload)
+      .catch(() => ({ ok: false, error: navigator.onLine === false ? 'offline' : 'network' }));
+    const res = await attempt();
+    if (res && (res.ok || !['network', 'bad_response'].includes(res.error))) return res;
+    await new Promise(r => setTimeout(r, 1500));
+    return attempt();
+  }
+
+  // A short, stable fingerprint of some text (FNV-1a, two passes).
+  function fingerprint(text) {
+    const pass = seed => {
+      let x = seed;
+      for (let i = 0; i < text.length; i++) x = Math.imul(x ^ text.charCodeAt(i), 16777619);
+      return (x >>> 0).toString(16).padStart(8, '0');
+    };
+    return pass(2166136261) + pass(40389);
+  }
+
   const SERVER_MSG = {
     invite: 'That invite isn’t valid any more. Ask for a new link.',
     rate: 'Too many requests right now. Wait a few minutes and try again.',
@@ -2380,12 +2407,10 @@
     if (errBox) errBox.replaceChildren();
     if (fromCard) { const b = document.querySelector('#actionbar .btn:not(.secondary)'); if (b) b.focus({ preventScroll: true }); }
     const payload = buildPayload();
-    // A failed send may still have arrived. Resending the same content reuses
-    // its id (the server answers "already received"); changed content gets a
-    // new id so the edits aren't dropped as a duplicate.
-    const fp = JSON.stringify(Object.assign({}, payload, { submissionId: '', elapsedMs: 0, hp: '' }));
-    if (S.lastFp && S.lastFp !== fp) { S.sid = newId(); payload.submissionId = S.sid; }
-    S.lastFp = fp;
+    // A failed send may still have arrived. The id follows the content, so sending the same
+    // thing again (here or in another tab) is answered "already received", and anything
+    // changed counts as a new request instead of being dropped as a repeat.
+    payload.submissionId += '-' + fingerprint(JSON.stringify(Object.assign({}, payload, { submissionId: '', elapsedMs: 0, hp: '', invite: '' })));
     clearTimeout(saveTimer);
     S.savedAt = Date.now();
     storage.set(DRAFT_KEY, S);
@@ -2396,7 +2421,7 @@
         console.info('[preview] payload that would be sent:', payload);
         res = { ok: true, id: 'FF-PREVIEW', demo: true, emailed: false };
       } else {
-        res = await postJSON(CFG.endpoint, payload);
+        res = await sendRequest(payload);
       }
     } catch (e) {
       res = { ok: false, error: navigator.onLine === false ? 'offline' : 'network' };
@@ -2481,7 +2506,7 @@
       ? h('div', { class: 'actionbar-info' },
           h('strong', { text: S.items.length ? plural(totalQty(), 'item') : 'Your bag is empty' }),
           S.items.length ? h('button', { class: 'link-btn', id: 'view-bag', type: 'button', text: 'View Bag', onclick: openBag }) : h('span', { text: 'Tap a product to start' }))
-      : h('div', { class: 'actionbar-info last' }, h('strong', { text: 'Last step' }), h('span', { text: 'You approve first' }));
+      : h('div', { class: 'actionbar-info last' }, h('strong', { text: SUBMITTING ? 'One moment' : 'Last step' }), h('span', { text: SUBMITTING ? 'Keep this open' : 'You approve first' }));
     const back = cur > 0 ? h('button', { class: 'btn secondary', type: 'button', text: 'Back', disabled: SUBMITTING, onclick: () => go(cur - 1) }) : null;
     const last = cur === STEPS.length - 1;
     // After reaching Review once, editing an earlier step goes straight back to it.
@@ -2526,6 +2551,13 @@
   }
 
   async function verifyInvite(code) {
+    const started = Date.now();
+    const r = await checkInvite(code);
+    if (r.error !== 'network' || Date.now() - started > 8000) return r;
+    await new Promise(done => setTimeout(done, 700)); // a blip: try once more before saying so
+    return checkInvite(code);
+  }
+  async function checkInvite(code) {
     code = String(code || '').trim();
     if (!code) return { ok: false, error: 'empty' };
     if (!CFG.endpoint) return { ok: true, name: '' };
@@ -2666,7 +2698,8 @@
       S.inviteFromLink = !!code;
       UI.gateTried = false;
       save();
-      history.replaceState(null, '', '#welcome');
+      // Someone whose old invite was switched off mid-request goes back to where they were.
+      history.replaceState(null, '', '#' + (S.inviteNeeded && S.items.length ? STEPS[Math.min(S.maxStep, STEPS.length - 1)].id : 'welcome'));
       return onRoute();
     }
     let i;
